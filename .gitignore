@@ -1,3 +1,30 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+.tools/
+/data/
+dist/
+android/.gradle/
+android/.kotlin/
+android/.gradle-user-home/
+android/app/build/
+android/build/
+android/local.properties
+.env.*
+*.opv
+*.download
+*.partial
+*.encoding.m4a
+*.jks
+*.keystore
+.idea/
+*.iml
+.DS_Store
+*.log
+*.encrypting
+
+# Preserve exclusions from the existing GitHub repository.
 # Gradle files
 .gradle/
 build/
