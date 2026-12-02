@@ -83,7 +83,8 @@ class MusicRepository(val context: Context, val db: MusicDatabase, val api: ApiC
 
     suspend fun saveCatalogTrack(track: Track): Track {
         val previous = dao.track(track.id)
-        val result = track.copy(localPath = previous?.localPath ?: track.localPath)
+        val result = track.copy(localPath = previous?.localPath ?: track.localPath,
+            genre = track.genre.ifBlank { previous?.genre.orEmpty() })
             .let { updated -> previous?.let { updated.copy(sourceBytes = it.sourceBytes,
                 storedBytes = it.storedBytes, storageCodec = it.storageCodec) } ?: updated }
         dao.tracks(listOf(result))

@@ -11,6 +11,12 @@ import java.io.File
 import java.io.IOException
 import java.net.URI
 import java.util.concurrent.TimeUnit
+import java.text.Normalizer
+import java.util.Locale
+
+data class CatalogArtist(val id: String, val name: String)
+data class HitmoxPage(val tracks: List<Track>, val nextOffset: Int?, val fromCache: Boolean = false,
+                      val artists: List<CatalogArtist> = emptyList())
 
 /** Reads the site's public HTML only. No WebView, JavaScript, analytics, or ad code. */
 class HitmoxCatalog(
@@ -26,7 +32,37 @@ class HitmoxCatalog(
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
         const val MAX_HTML = 4L * 1024 * 1024
         val GENRES = linkedMapOf("" to "Популярное", "2" to "Поп", "75" to "Русский рэп",
-            "6" to "Рок", "8" to "Электроника", "11" to "Танцевальная", "39" to "Джаз")
+            "6" to "Рок", "8" to "Электроника", "11" to "Танцевальная", "39" to "Джаз",
+            "7" to "Альтернатива", "18" to "Инди", "12" to "Панк", "76" to "Русский рок",
+            "3" to "Рэп и хип-хоп", "10" to "Металл", "213" to "Пост-панк", "14" to "Шансон",
+            "19" to "R&B", "24" to "Соул", "17" to "Блюз", "42" to "Кантри", "9" to "Музыка мира",
+            "114" to "Классическая музыка", "216" to "Фолк")
+
+        fun normalizeSearch(value: String): String = Normalizer.normalize(value, Normalizer.Form.NFKC)
+            .replace('\u00a0', ' ').replace(Regex("\\s+"), " ").trim().take(200)
+
+        fun artistKey(value: String): String = normalizeSearch(value).lowercase(Locale.ROOT).replace('ё', 'е')
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+
+        fun artistMatches(artist: String, wanted: String): Boolean {
+            val key = artistKey(wanted)
+            return key.isNotBlank() && (artistKey(artist) == key || artist.split(Regex(",|\\s+feat\\.?\\s+|\\s+&\\s+"))
+                .any { artistKey(it) == key })
+        }
+
+        /** Resolve actual relative URLs first, then run the same HTTPS/domain allowlist. */
+        fun mediaReference(value: String, base: String): String = runCatching {
+            if (value.isBlank()) return ""
+            safeMedia(URI(base).resolve(value).toString())
+        }.getOrDefault("")
+
+        fun artistId(value: String): String? = runCatching {
+            val url = value.toHttpUrl()
+            if (url.scheme != "https" || url.host !in setOf("ru.hitmox.net", "hitmox.net") ||
+                url.username.isNotBlank() || url.password.isNotBlank() || url.port != 443 ||
+                url.query != null || url.fragment != null) return null
+            Regex("/artist/([0-9]{1,20})").matchEntire(url.encodedPath)?.groupValues?.get(1)
+        }.getOrNull()
 
         fun sourceId(value: String): String? = runCatching {
             val uri = URI(value)
@@ -69,7 +105,7 @@ class HitmoxCatalog(
                 else -> "/songs/top-today"
             } + if (offset > 0) "/start/$offset" else ""
             val url = (ORIGIN + path).toHttpUrl().newBuilder()
-            if (query.isNotBlank()) url.addQueryParameter("q", query.trim().take(200))
+            if (query.isNotBlank()) url.addQueryParameter("q", normalizeSearch(query))
             return url.build().toString()
         }
 
@@ -79,7 +115,8 @@ class HitmoxCatalog(
             return parts.fold(0L) { total, value -> total * 60 + value }.coerceAtMost(7L * 24 * 3600) * 1000
         }
 
-        data class Parsed(val tracks: List<Track>, val nextOffset: Int?, val audio: Map<String, Pair<String, String>>)
+        data class Parsed(val tracks: List<Track>, val nextOffset: Int?, val audio: Map<String, Pair<String, String>>,
+                          val artists: List<CatalogArtist> = emptyList())
 
         fun parse(html: String, base: String, offset: Int = 0): Parsed {
             val document = Jsoup.parse(html, base)
@@ -91,7 +128,7 @@ class HitmoxCatalog(
                 val id = meta.optString("id").removePrefix("track-id-")
                     .takeIf { it.matches(Regex("[0-9]{1,20}")) } ?: continue
                 val title = meta.optString("title").trim().take(300)
-                val stream = safeMedia(meta.optString("url"))
+                val stream = mediaReference(meta.optString("url"), base)
                 if (title.isBlank() || stream.isBlank()) continue
                 val ownDownload = element.selectFirst("a.track__download-btn[href*='/get/music/']")
                     ?.absUrl("href").orEmpty()
@@ -105,6 +142,7 @@ class HitmoxCatalog(
                     sourceUri = "$VIRTUAL_ORIGIN/track/$id", kind = "hitmox", remoteId = id,
                     artwork = image(meta.optString("img")), permalink = "$ORIGIN/song/$id",
                     downloadAllowed = download.isNotBlank(),
+                    genre = Regex("/genre/([0-9]+)").find(URI(base).path)?.groupValues?.get(1).orEmpty(),
                 ))
                 audio.putIfAbsent(id, stream to download)
             }
@@ -118,7 +156,14 @@ class HitmoxCatalog(
                 val match = Regex(Regex.escape(currentPath) + "/start/([0-9]+)").matchEntire(url.encodedPath)
                 match?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > offset && it <= 1_000_000 }
             }.minOrNull()
-            return Parsed(tracks.values.toList(), next, audio)
+            // Search results and recording credits only, not the unrelated top-artists sidebar.
+            val artists = document.select(".album-link[href*='/artist/'], .p-track a[href*='/artist/']")
+                .mapNotNull { link ->
+                    val id = artistId(link.absUrl("href")) ?: return@mapNotNull null
+                    val name = link.selectFirst(".album-title")?.text()?.trim() ?: link.text().trim()
+                    name.takeIf { it.isNotBlank() }?.let { CatalogArtist(id, it.take(200)) }
+                }.distinctBy { it.id }
+            return Parsed(tracks.values.toList(), next, audio, artists)
         }
     }
 
@@ -185,7 +230,7 @@ class HitmoxCatalog(
         throw IOException("Слишком много перенаправлений Hitmox")
     }
 
-    suspend fun page(query: String, genre: String, offset: Int): CatalogPage = withContext(Dispatchers.IO) {
+    suspend fun page(query: String, genre: String, offset: Int): HitmoxPage = withContext(Dispatchers.IO) {
         val url = pageUrl(query, genre, offset)
         val isDefault = query.isBlank() && genre.isBlank() && offset == 0
         var cached = false
@@ -210,7 +255,23 @@ class HitmoxCatalog(
         val parsed = parse(text, url, offset)
         if (parsed.tracks.isEmpty() && query.isBlank())
             throw IOException("Не удалось прочитать треки Hitmox: возможно, сайт изменил разметку")
-        CatalogPage(parsed.tracks, if (cached) null else parsed.nextOffset, cached)
+        HitmoxPage(parsed.tracks, if (cached) null else parsed.nextOffset, cached, parsed.artists)
+    }
+
+    suspend fun artistPage(name: String, id: String = "", offset: Int = 0): HitmoxPage = withContext(Dispatchers.IO) {
+        require(name.isNotBlank() && offset in 0..1_000_000)
+        var resolved = id
+        if (resolved.isBlank()) {
+            val search = page(name, "", 0)
+            resolved = search.artists.firstOrNull { artistMatches(it.name, name) }?.id.orEmpty()
+            if (resolved.isBlank()) return@withContext search.copy(
+                tracks = search.tracks.filter { artistMatches(it.artist, name) }, nextOffset = null)
+        }
+        require(resolved.matches(Regex("[0-9]{1,20}")))
+        initialize()
+        val url = "$ORIGIN/artist/$resolved" + if (offset > 0) "/start/$offset" else ""
+        val parsed = parse(html(url), url, offset)
+        HitmoxPage(parsed.tracks, parsed.nextOffset, artists = listOf(CatalogArtist(resolved, name)))
     }
 
     /** Fresh page links are resolved off the UI thread, with only public audio URLs followed. */

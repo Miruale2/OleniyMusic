@@ -28,7 +28,10 @@ data class CatalogState(
     val tracks: List<Track> = emptyList(), val query: String = "", val genre: String = "",
     val loading: Boolean = false, val loadingMore: Boolean = false, val error: String = "",
     val nextOffset: Int? = null, val cached: Boolean = false,
+    val artists: List<CatalogArtist> = emptyList(), val artistsOnly: Boolean = false,
 )
+data class ArtistState(val name: String = "", val id: String = "", val tracks: List<Track> = emptyList(),
+                       val loading: Boolean = false, val error: String = "", val nextOffset: Int? = null)
 data class MusicUiState(
     val tracks: List<Track> = emptyList(), val playlists: List<PlaylistSummary> = emptyList(),
     val session: SessionState = SessionState(), val screen: ScreenState = ScreenState(),
@@ -44,10 +47,35 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val events = Channel<String>(Channel.BUFFERED)
     private val catalogState = MutableStateFlow(CatalogState())
     private var catalogJob: Job? = null
+    private val artistState = MutableStateFlow(ArtistState())
+    val artist = combine(artistState, repo.tracks) { page, saved ->
+        val library = saved.associateBy { it.id }
+        page.copy(tracks = page.tracks.map { track -> library[track.id]?.let {
+            track.copy(liked = it.liked, localPath = it.localPath, genre = track.genre.ifBlank { it.genre }) } ?: track })
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ArtistState())
+    private var artistJob: Job? = null
+    fun artistOnly(value: Boolean) { catalogState.update { it.copy(artistsOnly = value) } }
+    fun loadArtist(name: String, id: String = "", more: Boolean = false) {
+        val previous = artistState.value
+        if (more && (previous.loading || previous.nextOffset == null)) return
+        artistJob?.cancel()
+        artistJob = viewModelScope.launch {
+            artistState.value = if (more) previous.copy(loading = true, error = "")
+                else ArtistState(name, id, loading = true)
+            try {
+                val page = graph.hitmox.artistPage(name, id, if (more) previous.nextOffset ?: 0 else 0)
+                artistState.value = ArtistState(name, page.artists.firstOrNull()?.id ?: id,
+                    (if (more) previous.tracks + page.tracks else page.tracks).distinctBy { it.id },
+                    nextOffset = page.nextOffset)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { artistState.update { it.copy(loading = false, error = error.message ?: "Не удалось загрузить исполнителя") } }
+        }
+    }
     val catalog = combine(catalogState, repo.tracks) { online, saved ->
         val library = saved.associateBy { it.id }
         online.copy(tracks = online.tracks.map { track ->
-            library[track.id]?.let { track.copy(liked = it.liked, localPath = it.localPath) } ?: track
+            library[track.id]?.let { track.copy(liked = it.liked, localPath = it.localPath,
+                genre = track.genre.ifBlank { it.genre }) } ?: track
         })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CatalogState(loading = true))
     val messages = events.receiveAsFlow()
@@ -114,12 +142,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun searchCatalog(query: String) {
         val limited = query.take(200)
         if (catalogState.value.query == limited) return
-        catalogState.update { it.copy(query = limited, genre = if (limited.isNotBlank()) "" else it.genre) }
+        catalogState.update { it.copy(query = limited, genre = if (limited.isNotBlank()) "" else it.genre,
+            artistsOnly = it.artistsOnly && limited.isNotBlank()) }
         loadCatalog(debounce = true)
     }
     fun selectGenre(genre: String) {
         if (genre !in HitmoxCatalog.GENRES || genre == catalogState.value.genre) return
-        catalogState.update { it.copy(genre = genre, query = "") }
+        catalogState.update { it.copy(genre = genre, query = "", artistsOnly = false) }
         loadCatalog()
     }
     fun loadCatalog(more: Boolean = false, debounce: Boolean = false) {
@@ -131,6 +160,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 tracks = if (more) it.tracks else emptyList(),
                 loading = !more, loadingMore = more, error = "", cached = if (more) it.cached else false,
                 nextOffset = if (more) it.nextOffset else null,
+                artists = if (more) it.artists else emptyList(),
             ) }
             try {
                 if (debounce) delay(400)
@@ -138,6 +168,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 catalogState.update { it.copy(
                     tracks = (if (more) it.tracks + page.tracks else page.tracks).distinctBy(Track::id),
                     nextOffset = page.nextOffset, cached = page.fromCache, loading = false, loadingMore = false,
+                    artists = (if (more) it.artists + page.artists else page.artists).distinctBy { artist -> artist.id },
                 ) }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
@@ -169,11 +200,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         try { graph.api.call("/api/auth/logout", "POST", JSONObject()) }
         finally { graph.sessions.clear() }
     }
-    fun play(track: Track, queue: List<Track>) = action {
+    fun play(track: Track, queue: List<Track>, recommendations: Boolean = true) = action {
         require(track.status == "ready") { "Трек ещё обрабатывается" }
         if (track.kind in listOf("audius", "hitmox")) repo.saveCatalogTrack(track)
         screen.update { it.copy(pendingTrack = track.id, playbackQueue = queue) }
-        player.play(queue, track)
+        player.play(queue, track, recommendations)
     }
     fun favorite(track: Track) = action { repo.toggleLike(track) }
     fun loadPlaylist(id: String) = action {

@@ -21,12 +21,16 @@ class SessionArtwork(private val context: Context, private val player: Player) :
     private val loader = ImageLoader(context)
     private var job: Job? = null
     private var generation = 0L
+    private var identity = ""
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-        if (mediaItem?.mediaMetadata?.artworkData != null) return
+        val next = "${mediaItem?.mediaMetadata?.extras?.getString("queueId")}:${mediaItem?.mediaId}"
+        if (next == identity && reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) return
+        identity = next
         job?.cancel()
         val revision = ++generation
         val item = mediaItem ?: return
+        if (item.mediaMetadata.artworkData != null) return
         job = scope.launch {
             val metadata = item.mediaMetadata
             val source = metadata.artworkUri?.toString().orEmpty()

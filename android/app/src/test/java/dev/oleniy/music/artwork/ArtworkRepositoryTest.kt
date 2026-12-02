@@ -112,7 +112,8 @@ class ArtworkRepositoryTest {
             val repository = ArtworkRepository(directory, client(requests) { 200 to "3000" }, ::dimensions, 0)
             File(repository.find(query)!!).delete()
             assertNotNull(repository.find(query))
-            assertEquals(4, requests.size)
+            // Keep cached search metadata; only the evicted bitmap is fetched again.
+            assertEquals(3, requests.size)
         } finally { directory.deleteRecursively() }
     }
 

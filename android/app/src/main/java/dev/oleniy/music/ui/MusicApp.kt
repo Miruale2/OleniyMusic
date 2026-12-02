@@ -83,6 +83,7 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
         val storage by vm.storage.collectAsStateWithLifecycle()
         val torrents by vm.torrents.collectAsStateWithLifecycle()
         val profileName by vm.profileName.collectAsStateWithLifecycle()
+        val artistState by vm.artist.collectAsStateWithLifecycle()
         val playingTrack = state.tracks.find { it.id == playback.id }
             ?: state.screen.playbackQueue.find { it.id == playback.id }
             ?: catalog.tracks.find { it.id == playback.id }
@@ -101,9 +102,14 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
             }
         }
         fun playerPage() { nav.navigate("player") { launchSingleTop = true } }
-        val play: (Track, List<Track>) -> Unit = { track, queue ->
-            vm.play(track, queue)
+        fun startTrack(track: Track, queue: List<Track>, recommendations: Boolean) {
+            vm.play(track, queue, recommendations)
             if (track.status == "ready") { requestNotifications(); playerPage() }
+        }
+        val play: (Track, List<Track>) -> Unit = { track, queue -> startTrack(track, queue, true) }
+        val playFixed: (Track, List<Track>) -> Unit = { track, queue -> startTrack(track, queue, false) }
+        val openArtist: (String, String) -> Unit = { name, id ->
+            nav.navigate("artist/${Uri.encode(name)}?id=${Uri.encode(id)}")
         }
         LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
         LaunchedEffect(Unit) { openPlayer.collect { playerPage() } }
@@ -143,7 +149,14 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
                 }
                 NavHost(nav, startDestination = "music", modifier = Modifier.weight(1f)) {
                     composable("music") {
-                        Catalog(catalog, playback.id, { nav.navigate("settings") }, vm, play, { nav.navigate("torrents") })
+                        Catalog(catalog, playback.id, { nav.navigate("settings") }, vm, play, { nav.navigate("torrents") }, openArtist)
+                    }
+                    composable("artist/{name}?id={id}") { destination ->
+                        val name = destination.arguments?.getString("name").orEmpty()
+                        val id = destination.arguments?.getString("id").orEmpty()
+                        LaunchedEffect(name, id) { vm.loadArtist(name, id) }
+                        ArtistPage(artistState, playback.id, { nav.popBackStack() },
+                            { vm.loadArtist(name, id) }, { vm.loadArtist(name, artistState.id, more = true) }, play, vm::favorite)
                     }
                     composable("torrents") {
                         TorrentPage(torrents, { nav.popBackStack() }, vm::searchTorrents,
@@ -151,18 +164,19 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
                     }
                     composable("library") {
                         Library(state, playback.id, { nav.navigate("settings") }, { nav.navigate("imports") },
-                            play, vm::favorite, { id -> nav.navigate("playlist/${Uri.encode(id)}") })
+                            play, playFixed, vm::favorite, { id -> nav.navigate("playlist/${Uri.encode(id)}") })
                     }
                     composable("playlist/{id}") { destination ->
                         val id = destination.arguments?.getString("id").orEmpty()
                         LaunchedEffect(id) { vm.loadPlaylist(id) }
                         val latest = state.tracks.associateBy { it.id }
                         PlaylistPage(state.playlists.find { it.id == id }?.title ?: "Плейлист",
-                            state.screen.playlistTracks.map { latest[it.id] ?: it }, state.screen.busy, { nav.popBackStack() }, play, vm::favorite)
+                            state.screen.playlistTracks.map { latest[it.id] ?: it }, state.screen.busy, { nav.popBackStack() }, playFixed, vm::favorite)
                     }
                     composable("player") {
                         val track = playingTrack ?: state.tracks.find { it.id == state.screen.pendingTrack }
-                        PlayerPage(track, playback, { nav.popBackStack() }, vm, { nav.navigate("statistics") })
+                        PlayerPage(track, playback, { nav.popBackStack() }, vm, { nav.navigate("statistics") },
+                            { name -> openArtist(name, "") })
                     }
                     composable("settings") {
                         LaunchedEffect(Unit) { vm.refreshStorage() }
@@ -218,7 +232,8 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
 }
 
 @Composable private fun Catalog(catalog: CatalogState, playing: String, settings: () -> Unit,
-                                vm: MusicViewModel, play: (Track, List<Track>) -> Unit, torrents: () -> Unit) {
+                                vm: MusicViewModel, play: (Track, List<Track>) -> Unit, torrents: () -> Unit,
+                                openArtist: (String, String) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         PageTitle("Музыка", actions = {
             IconButton(onClick = torrents) { Glyph(R.drawable.ic_search, "Поиск торрентов") }
@@ -239,6 +254,10 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
                 HitmoxCatalog.GENRES.forEach { (genre, label) ->
                     FilterChip(selected = genre == catalog.genre, onClick = { vm.selectGenre(genre) }, label = { Text(label) })
                 }
+            }
+            if (catalog.query.isNotBlank()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !catalog.artistsOnly, onClick = { vm.artistOnly(false) }, label = { Text("Все") })
+                FilterChip(selected = catalog.artistsOnly, onClick = { vm.artistOnly(true) }, label = { Text("Исполнители") })
             }
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 20.dp)) {
@@ -262,7 +281,15 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
                     Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (catalog.tracks.isNotEmpty() && catalog.query.isBlank()) {
+            if (catalog.query.isNotBlank() && catalog.artists.isNotEmpty()) {
+                item { Text("Исполнители", Modifier.padding(20.dp, 12.dp), style = MaterialTheme.typography.titleMedium) }
+                items(catalog.artists, key = { "artist:${it.id}" }) { artist ->
+                    ListItem(headlineContent = { Text(artist.name) }, supportingContent = { Text("Открыть все треки") },
+                        leadingContent = { Glyph(R.drawable.ic_music, null) },
+                        modifier = Modifier.clickable { openArtist(artist.name, artist.id) })
+                }
+            }
+            if (!catalog.artistsOnly && catalog.tracks.isNotEmpty() && catalog.query.isBlank()) {
                 item {
                     Text(if (catalog.genre.isBlank()) "Сейчас слушают" else HitmoxCatalog.GENRES[catalog.genre].orEmpty(),
                         Modifier.padding(horizontal = 20.dp, vertical = 12.dp), style = MaterialTheme.typography.titleLarge,
@@ -283,16 +310,18 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
                     Spacer(Modifier.height(18.dp))
                 }
             }
-            if (catalog.tracks.isNotEmpty()) item {
+            if (!catalog.artistsOnly && catalog.tracks.isNotEmpty()) item {
                 Text(if (catalog.query.isBlank()) "Популярные треки" else "Результаты поиска",
                     Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium)
             }
-            items(catalog.tracks, key = Track::id) { track ->
+            items(if (catalog.artistsOnly) emptyList() else catalog.tracks, key = Track::id) { track ->
                 Box(Modifier.padding(horizontal = 12.dp)) {
-                    TrackRow(track, track.id == playing, { play(track, catalog.tracks) }, { vm.favorite(track) })
+                    TrackRow(track, track.id == playing, { play(track, catalog.tracks) }, { vm.favorite(track) },
+                        { openArtist(track.artist, "") })
                 }
             }
-            if (!catalog.loading && catalog.error.isBlank() && catalog.tracks.isEmpty()) item {
+            if (!catalog.loading && catalog.error.isBlank() &&
+                (if (catalog.artistsOnly) catalog.artists.isEmpty() else catalog.tracks.isEmpty() && catalog.artists.isEmpty())) item {
                 Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Ничего не найдено", style = MaterialTheme.typography.titleLarge)
                     Text("Попробуй другое название или жанр.", Modifier.padding(top = 8.dp),
@@ -373,7 +402,8 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
 }
 
 @Composable private fun Library(state: MusicUiState, playing: String, settings: () -> Unit, imports: () -> Unit,
-                                play: (Track, List<Track>) -> Unit, like: (Track) -> Unit, openPlaylist: (String) -> Unit) {
+                                play: (Track, List<Track>) -> Unit, playFixed: (Track, List<Track>) -> Unit,
+                                like: (Track) -> Unit, openPlaylist: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val tracks = remember(state.tracks, state.history, query, tab) {
@@ -413,13 +443,14 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
         }, imports)
         else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
             items(tracks, key = { it.id }) { track ->
-                TrackRow(track, track.id == playing, { play(track, tracks) }, { like(track) })
+                TrackRow(track, track.id == playing, { if (tab == 2) playFixed(track, tracks) else play(track, tracks) }, { like(track) })
             }
         }
     }
 }
 
-@Composable private fun TrackRow(track: Track, playing: Boolean = false, click: () -> Unit, like: () -> Unit) {
+@Composable private fun TrackRow(track: Track, playing: Boolean = false, click: () -> Unit, like: () -> Unit,
+                                 artistClick: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().clickable(onClick = click).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Artwork(track.id, Modifier.size(52.dp), track.artwork)
         Spacer(Modifier.width(14.dp))
@@ -427,6 +458,7 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
             Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium,
                 color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
             Text(if (track.status == "ready") track.artist else if (track.status == "failed") "Ошибка обработки" else "Конвертация в Opus",
+                modifier = if (artistClick != null) Modifier.clickable(onClick = artistClick) else Modifier,
                 style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -466,7 +498,7 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
 }
 
 @Composable private fun PlayerPage(track: Track?, playback: PlaybackState, back: () -> Unit, vm: MusicViewModel,
-                                  statistics: () -> Unit) {
+                                   statistics: () -> Unit, openArtist: (String) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         PageTitle("Сейчас играет", back)
         if (track == null && playback.id.isEmpty()) {
@@ -485,8 +517,16 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
                 Column(Modifier.fillMaxWidth()) {
                     Spacer(Modifier.height(24.dp))
                     Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(8.dp)); Text(artist, style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        artist.split(',').map { it.trim() }.filter { it.isNotBlank() }.distinct().forEach { performer ->
+                            TextButton(onClick = { openArtist(performer) }) {
+                                Text(performer, style = MaterialTheme.typography.titleMedium)
+                            }
+                        }
+                    }
+                    if (playback.recommendations) Text(playback.radioMessage.ifBlank { "Автопродолжение по жанру" },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(18.dp))
                     var drag by remember { mutableStateOf<Float?>(null) }
                     val duration = playback.duration.takeIf { it > 0 } ?: track?.durationMs ?: 0
@@ -592,6 +632,38 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
                 }
             }
             item { OutlinedButton(onClick = imports, Modifier.fillMaxWidth()) { Text("Импортировать ZIP с MP3") } }
+        }
+    }
+}
+
+@Composable private fun ArtistPage(state: ArtistState, playing: String, back: () -> Unit, retry: () -> Unit,
+                                   more: () -> Unit, play: (Track, List<Track>) -> Unit, like: (Track) -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        PageTitle(state.name.ifBlank { "Исполнитель" }, back)
+        LazyColumn(contentPadding = PaddingValues(12.dp)) {
+            item {
+                Column(Modifier.padding(12.dp)) {
+                    Text(state.name, style = MaterialTheme.typography.headlineLarge)
+                    Text("Треки исполнителя · ${state.tracks.size}", Modifier.padding(top = 8.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (state.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(12.dp)) }
+            if (state.error.isNotBlank()) item {
+                Column(Modifier.padding(12.dp)) {
+                    Text(state.error, color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = retry) { Text("Повторить") }
+                }
+            }
+            items(state.tracks, key = { it.id }) { track ->
+                TrackRow(track, track.id == playing, { play(track, state.tracks) }, { like(track) })
+            }
+            if (!state.loading && state.error.isBlank() && state.tracks.isEmpty()) item {
+                Text("Треков пока нет. Попробуй поиск по другому написанию имени.", Modifier.padding(24.dp))
+            }
+            if (state.nextOffset != null && !state.loading) item {
+                OutlinedButton(onClick = more, Modifier.fillMaxWidth().padding(12.dp)) { Text("Ещё треки") }
+            }
         }
     }
 }

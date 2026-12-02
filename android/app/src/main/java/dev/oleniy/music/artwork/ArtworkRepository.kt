@@ -24,11 +24,39 @@ class ArtworkRepository(
     private val minimumIntervalMs: Long = 3100,
 ) {
     private val gate = Mutex()
+    private val searchGate = Mutex()
     private var lastSearch = 0L
     private val memory = linkedMapOf<String, Pair<Long, String?>>()
     companion object {
         private const val DAY = 24L * 60 * 60 * 1000
         private const val MAX_IMAGE = 16L * 1024 * 1024
+    }
+
+    /** Shared cached search metadata for artwork and genre radio; no duplicate Apple requests. */
+    suspend fun matchingSong(query: ArtworkQuery): JSONObject? = withContext(Dispatchers.IO) {
+        if (query.artist.isBlank() || query.title.isBlank()) return@withContext null
+        searchGate.withLock {
+            ensureActive()
+            directory.mkdirs()
+            val record = File(directory, "${query.key}.search.json")
+            val now = System.currentTimeMillis()
+            val cached = runCatching { JSONObject(record.readText()) }.getOrNull()
+            if (cached != null && cached.optLong("expires") > now) {
+                return@withLock ArtworkMatching.select(query, cached.getJSONArray("results"))
+            }
+            val wait = minimumIntervalMs - (System.nanoTime()/1_000_000 - lastSearch)
+            if (wait > 0) delay(wait)
+            ensureActive()
+            lastSearch = System.nanoTime()/1_000_000
+            val response = fetch(query.url, 2L*1024*1024) ?: throw IOException("iTunes search unavailable")
+            val results = JSONObject(response.toString(Charsets.UTF_8)).getJSONArray("results")
+            runCatching {
+                val temporary = File(record.path + ".partial")
+                temporary.writeText(JSONObject().put("expires", now + 7*DAY).put("results", results).toString())
+                check(temporary.renameTo(record))
+            }
+            ArtworkMatching.select(query, results)
+        }
     }
 
     suspend fun find(query: ArtworkQuery): String? = withContext(Dispatchers.IO) {
@@ -50,12 +78,7 @@ class ArtworkRepository(
                 }
             }
             try {
-                val wait = minimumIntervalMs - (System.nanoTime()/1_000_000 - lastSearch)
-                if (wait > 0) delay(wait)
-                ensureActive()
-                lastSearch = System.nanoTime()/1_000_000
-                val response = fetch(query.url, 2L*1024*1024) ?: throw IOException("iTunes search unavailable")
-                val selected = ArtworkMatching.select(query, JSONObject(response.toString(Charsets.UTF_8)).getJSONArray("results"))
+                val selected = matchingSong(query)
                 if (selected == null) {
                     save(record, id, now + 7*DAY, null)
                     return@withLock null
