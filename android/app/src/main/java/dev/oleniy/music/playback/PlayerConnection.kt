@@ -61,6 +61,7 @@ class PlayerConnection(context: Context, private val scope: CoroutineScope) {
                 ?: track.sourceUri
             MediaItem.Builder().setMediaId(track.id).setUri(uri).setMediaMetadata(
                 MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist).setAlbumTitle(track.album)
+                    .setArtworkUri(track.artwork.takeIf { it.isNotBlank() }?.let(android.net.Uri::parse))
                     .setExtras(Bundle().apply { putString("scope", track.scope); putLong("durationMs", track.durationMs) }).build()
             ).build()
         } }

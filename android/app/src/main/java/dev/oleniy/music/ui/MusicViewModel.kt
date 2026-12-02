@@ -32,6 +32,7 @@ data class CatalogState(
 data class MusicUiState(
     val tracks: List<Track> = emptyList(), val playlists: List<PlaylistSummary> = emptyList(),
     val session: SessionState = SessionState(), val screen: ScreenState = ScreenState(),
+    val history: List<Track> = emptyList(),
 )
 
 class MusicViewModel(application: Application) : AndroidViewModel(application) {
@@ -52,6 +53,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     val messages = events.receiveAsFlow()
     val player = PlayerConnection(application, viewModelScope)
     val playback = player.playback
+    val profileName = graph.sessions.profileName
+    fun renameProfile(name: String) = action { graph.sessions.renameProfile(name) }
     val statistics = graph.statistics.statistics.stateIn(viewModelScope,
         SharingStarted.WhileSubscribed(5000), Statistics())
     private val stored = MutableStateFlow(StorageSummary())
@@ -59,6 +62,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val torrentState = MutableStateFlow(TorrentState())
     val torrents = torrentState.asStateFlow()
     private var torrentJob: Job? = null
+    fun downloadTorrent(result: TorrentResult) {
+        val request = OneTimeWorkRequestBuilder<TorrentWorker>()
+            .setInputData(workDataOf("hash" to result.infoHash))
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .addTag("music-import").build()
+        work.enqueueUniqueWork("torrent:${result.infoHash}", ExistingWorkPolicy.KEEP, request)
+        viewModelScope.launch { events.send("P2P-загрузка добавлена. Прогресс и отмена — в добавлении музыки") }
+    }
     fun searchTorrents(query: String) {
         torrentJob?.cancel()
         torrentJob = viewModelScope.launch {
@@ -70,8 +81,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
     val workInfo = work.getWorkInfosByTagFlow("music-import").stateIn(viewModelScope,
         SharingStarted.WhileSubscribed(5000), emptyList())
-    val state = combine(repo.tracks, repo.playlists, graph.sessions.current, screen) { tracks, playlists, session, view ->
-        MusicUiState(tracks, playlists, session, view)
+    val state = combine(repo.tracks, repo.playlists, graph.sessions.current, screen, repo.history) { tracks, playlists, session, view, history ->
+        MusicUiState(tracks, playlists, session, view, history)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MusicUiState())
     init {
         loadCatalog()

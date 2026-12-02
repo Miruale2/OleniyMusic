@@ -31,6 +31,7 @@ import java.io.File
 
 class MusicService : MediaSessionService() {
     private var session: MediaSession? = null
+    private var artwork: SessionArtwork? = null
     private val handler = Handler(Looper.getMainLooper())
     private val tracker = ListeningTracker()
     private var ticks = 0
@@ -96,9 +97,12 @@ class MusicService : MediaSessionService() {
             .putExtra("openPlayer", true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         session = MediaSession.Builder(this, player).setSessionActivity(open).build()
+        artwork = SessionArtwork(this, player).also(player::addListener)
         statisticsRevision = graph.statistics.revision()
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
+                    mediaItem?.mediaMetadata?.artworkData != null) return
                 flushListening(); tracker.newPlayback(); sampleListening()
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { sampleListening(); flushListening() }
@@ -118,6 +122,7 @@ class MusicService : MediaSessionService() {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         sampleListening(); flushListening()
+        artwork?.close(); artwork = null
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()

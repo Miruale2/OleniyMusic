@@ -33,9 +33,9 @@ with ZipFile(archive_path) as archive:
     assert all("/.env" not in name and "/local.properties" not in name for name in archive.namelist())
 downloads = Path.home() / "Downloads"
 downloads.mkdir(exist_ok=True)
-destination = downloads / "Oleniy-Penis-0.5.0.apk"
+destination = downloads / "Oleniy-Penis-0.6.0.apk"
 if destination.exists() and hashlib.sha256(destination.read_bytes()).digest() != hashlib.sha256(apk.read_bytes()).digest():
-    raise SystemExit("Downloads/Oleniy-Penis-0.5.0.apk already exists with different content; not overwritten.")
+    raise SystemExit("Downloads/Oleniy-Penis-0.6.0.apk already exists with different content; not overwritten.")
 if not destination.exists():
     with destination.open("xb") as output, apk.open("rb") as source:
         shutil.copyfileobj(source, output)

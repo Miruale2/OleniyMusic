@@ -82,6 +82,7 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
         val statistics by vm.statistics.collectAsStateWithLifecycle()
         val storage by vm.storage.collectAsStateWithLifecycle()
         val torrents by vm.torrents.collectAsStateWithLifecycle()
+        val profileName by vm.profileName.collectAsStateWithLifecycle()
         val playingTrack = state.tracks.find { it.id == playback.id }
             ?: state.screen.playbackQueue.find { it.id == playback.id }
             ?: catalog.tracks.find { it.id == playback.id }
@@ -110,11 +111,7 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
         LaunchedEffect(state.session.scope) {
             if (state.session.signedIn) vm.refresh()
         }
-        LaunchedEffect(state.session.signedIn, route) {
-            if (state.session.signedIn && route in listOf("login", "register"))
-                nav.navigate("library") { popUpTo("music"); launchSingleTop = true }
-        }
-        val rootRoute = route in listOf("music", "library", "playlists")
+        val rootRoute = route in listOf("music", "library")
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
@@ -127,8 +124,7 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
                         windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
                     ) {
                         listOf(Triple("music", "Музыка", R.drawable.ic_music),
-                            Triple("library", "Библиотека", R.drawable.ic_library),
-                            Triple("playlists", "Плейлисты", R.drawable.ic_playlist)).forEach { (destination, label, icon) ->
+                            Triple("library", "Библиотека", R.drawable.ic_library)).forEach { (destination, label, icon) ->
                             NavigationBarItem(selected = route == destination, onClick = {
                                 nav.navigate(destination) { popUpTo("music") { saveState = true }; launchSingleTop = true; restoreState = true }
                             }, icon = { Glyph(icon, null) }, label = { Text(label) })
@@ -150,13 +146,12 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
                         Catalog(catalog, playback.id, { nav.navigate("settings") }, vm, play, { nav.navigate("torrents") })
                     }
                     composable("torrents") {
-                        TorrentPage(torrents, { nav.popBackStack() }, vm::searchTorrents)
+                        TorrentPage(torrents, { nav.popBackStack() }, vm::searchTorrents,
+                            { requestNotifications(); vm.downloadTorrent(it) }, { nav.navigate("imports") })
                     }
                     composable("library") {
-                        Library(state, playback.id, { nav.navigate("settings") }, { nav.navigate("imports") }, vm::refresh, play, vm::favorite)
-                    }
-                    composable("playlists") {
-                        Playlists(state, { nav.navigate("imports") }, { id -> nav.navigate("playlist/${Uri.encode(id)}") })
+                        Library(state, playback.id, { nav.navigate("settings") }, { nav.navigate("imports") },
+                            play, vm::favorite, { id -> nav.navigate("playlist/${Uri.encode(id)}") })
                     }
                     composable("playlist/{id}") { destination ->
                         val id = destination.arguments?.getString("id").orEmpty()
@@ -171,21 +166,14 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
                     }
                     composable("settings") {
                         LaunchedEffect(Unit) { vm.refreshStorage() }
-                        Settings(state, { nav.popBackStack() }, { nav.navigate("login") },
-                            { nav.navigate("register") }, vm::logout, storage, vm::optimizeLibrary,
-                            { nav.navigate("statistics") }, { nav.navigate("imports") })
+                        Settings(state, { nav.popBackStack() }, vm::logout, storage, vm::optimizeLibrary,
+                            { nav.navigate("statistics") }, { nav.navigate("imports") }, profileName, vm::renameProfile)
                     }
                     composable("statistics") {
                         StatisticsPage(statistics, { nav.popBackStack() }, vm::clearStatistics)
                     }
-                    composable("login") {
-                        Authentication(false, state, { nav.popBackStack() }, { nav.navigate("register") }, vm::authenticate)
-                    }
-                    composable("register") {
-                        Authentication(true, state, { nav.popBackStack() }, { nav.navigate("login") }, vm::authenticate)
-                    }
                     composable("imports") {
-                        Imports(state, work, vm, { nav.navigate("login") }, { requestNotifications() }, { nav.popBackStack() })
+                        Imports(state, work, vm, { requestNotifications() }, { nav.popBackStack() })
                     }
                 }
             }
@@ -326,14 +314,18 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
     }
 }
 
-@Composable private fun TorrentPage(state: TorrentState, back: () -> Unit, search: (String) -> Unit) {
+@Composable private fun TorrentPage(state: TorrentState, back: () -> Unit, search: (String) -> Unit,
+                                   download: (TorrentResult) -> Unit, progress: () -> Unit) {
     var query by rememberSaveable { mutableStateOf(state.query) }
     val context = LocalContext.current
     val clipboard = context.getSystemService(ClipboardManager::class.java)
     var open by remember { mutableStateOf<TorrentResult?>(null) }
+    var pending by remember { mutableStateOf<TorrentResult?>(null) }
     var error by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize()) {
-        PageTitle("Поиск торрентов", back)
+        PageTitle("P2P / торренты", back, actions = {
+            TextButton(onClick = progress) { Text("Загрузки") }
+        })
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Аудио-раздачи · публичный индекс APIBay", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -342,7 +334,7 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
             Button(onClick = { search(query) }, Modifier.fillMaxWidth(), enabled = !state.loading && query.trim().length >= 2) {
                 Text("Найти раздачи")
             }
-            Text("Приложение ищет только метаданные. Для загрузки потребуется отдельный torrent-клиент. Выбирай раздачи, которые вправе скачивать.",
+            Text("Скачивание внутри приложения от нескольких пиров. Скорость зависит от сидов; торрент не ускоряет обычную ссылку. Раздача после загрузки останавливается.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (state.error.isNotBlank()) Text(state.error, color = MaterialTheme.colorScheme.error)
@@ -357,14 +349,19 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
                         Text("${space(result.bytes)} · сиды ${result.seeders} · пиры ${result.leechers}",
                             style = MaterialTheme.typography.bodySmall)
                         Row {
-                            TextButton(onClick = { clipboard.setPrimaryClip(ClipData.newPlainText("Magnet", result.magnet)) }) { Text("Копировать magnet") }
-                            TextButton(onClick = { open = result }) { Text("Открыть") }
+                            Button(onClick = { pending = result }) { Text("Скачать") }
+                            TextButton(onClick = { open = result }) { Text("Внешний клиент") }
                         }
+                        TextButton(onClick = { clipboard.setPrimaryClip(ClipData.newPlainText("Magnet", result.magnet)) }) { Text("Копировать magnet") }
                     }
                 }
             }
         }
     }
+    pending?.let { result -> AlertDialog(onDismissRequest = { pending = null }, title = { Text("Скачать раздачу?") },
+        text = { Text("${result.title}\nАудио будет добавлено в скачанные и отдельный плейлист. P2P раскрывает твой IP другим участникам; поддерживаются v1/hybrid, TCP и UDP-трекеры. Загружай материалы, на которые у тебя есть права.") },
+        confirmButton = { TextButton(onClick = { pending = null; download(result) }) { Text("Скачать") } },
+        dismissButton = { TextButton(onClick = { pending = null }) { Text("Отмена") } }) }
     open?.let { result -> AlertDialog(onDismissRequest = { open = null }, title = { Text("Передать в torrent-клиент?") },
         text = { Text(result.title + "\nЗагрузка начнётся только в выбранном вами внешнем приложении.") },
         confirmButton = { TextButton(onClick = {
@@ -376,36 +373,44 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
 }
 
 @Composable private fun Library(state: MusicUiState, playing: String, settings: () -> Unit, imports: () -> Unit,
-                                refresh: () -> Unit, play: (Track, List<Track>) -> Unit, like: (Track) -> Unit) {
+                                play: (Track, List<Track>) -> Unit, like: (Track) -> Unit, openPlaylist: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
-    var filter by rememberSaveable { mutableIntStateOf(0) }
-    val tracks = remember(state.tracks, query, filter) { state.tracks.filter {
-        ("${it.title} ${it.artist}").contains(query, ignoreCase = true) &&
-            (filter != 1 || it.localPath != null || it.kind == "demo") && (filter != 2 || it.liked)
-    } }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val tracks = remember(state.tracks, state.history, query, tab) {
+        val source = when (tab) {
+            0 -> state.tracks.filter { it.localPath != null || it.kind == "demo" }
+            1 -> state.history
+            2 -> state.tracks.filter { it.liked }
+            else -> emptyList()
+        }
+        source.filter { ("${it.title} ${it.artist}").contains(query, ignoreCase = true) }
+    }
     Column(Modifier.fillMaxSize()) {
         PageTitle("Библиотека", actions = {
             IconButton(onClick = imports) { Glyph(R.drawable.ic_add, "Добавить музыку") }
-            IconButton(onClick = settings) { Glyph(R.drawable.ic_settings, "Настройки и аккаунт") }
+            IconButton(onClick = settings) { Glyph(R.drawable.ic_settings, "Профиль и настройки") }
         })
-        Column(Modifier.padding(horizontal = 20.dp)) {
-            Text(if (state.session.signedIn) "На устройстве и на сервере · ${state.session.name}" else "Твоя локальная библиотека",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(18.dp))
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text("Трек или исполнитель") },
-                leadingIcon = { Glyph(R.drawable.ic_search, null) }, singleLine = true, shape = RoundedCornerShape(18.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                listOf("Все", "Офлайн", "Избранное").forEachIndexed { index, text ->
-                    FilterChip(selected = filter == index, onClick = { filter = index }, label = { Text(text) })
-                }
-                Spacer(Modifier.weight(1f))
-                if (state.session.signedIn) IconButton(onClick = refresh, enabled = !state.screen.busy) {
-                    Glyph(R.drawable.ic_refresh, "Обновить")
-                }
+        ScrollableTabRow(selectedTabIndex = tab, edgePadding = 12.dp) {
+            listOf("Скачанные", "История", "Избранное", "Плейлисты").forEachIndexed { index, label ->
+                Tab(selected = tab == index, onClick = { tab = index }, text = { Text(label) })
             }
         }
+        if (tab == 3) {
+            Playlists(state, imports, openPlaylist)
+            return@Column
+        }
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text("Трек или исполнитель") },
+                leadingIcon = { Glyph(R.drawable.ic_search, null) }, singleLine = true, shape = RoundedCornerShape(18.dp))
+            Spacer(Modifier.height(8.dp))
+        }
         if (state.screen.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (tracks.isEmpty()) EmptyLibrary("Треки не найдены", "Добавь аудиофайл, ZIP с MP3 или перенеси музыку из Яндекса.", imports)
+        if (tracks.isEmpty()) EmptyLibrary("Пока пусто", when (tab) {
+            1 -> "Здесь появятся последние прослушанные треки."
+            2 -> "Нажми сердечко у трека, чтобы добавить его в избранное."
+            else -> "Скачай трек или добавь аудиофайл и ZIP с музыкой."
+        }, imports)
         else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
             items(tracks, key = { it.id }) { track ->
                 TrackRow(track, track.id == playing, { play(track, tracks) }, { like(track) })
@@ -575,7 +580,6 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
 
 @Composable private fun Playlists(state: MusicUiState, imports: () -> Unit, open: (String) -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        PageTitle("Плейлисты", actions = { IconButton(onClick = imports) { Glyph(R.drawable.ic_add, "Добавить плейлист") } })
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(state.playlists, key = { it.id }) { item ->
                 OutlinedCard(onClick = { open(item.id) }, Modifier.fillMaxWidth()) {
@@ -604,22 +608,25 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
     }
 }
 
-@Composable private fun Settings(state: MusicUiState, back: () -> Unit, login: () -> Unit,
-                                register: () -> Unit, logout: () -> Unit, storage: StorageSummary,
-                                optimize: () -> Unit, statistics: () -> Unit, imports: () -> Unit) {
+@Composable private fun Settings(state: MusicUiState, back: () -> Unit, logout: () -> Unit, storage: StorageSummary,
+                                optimize: () -> Unit, statistics: () -> Unit, imports: () -> Unit,
+                                profileName: String, rename: (String) -> Unit) {
     var confirmOptimize by remember { mutableStateOf(false) }
+    var name by rememberSaveable(profileName) { mutableStateOf(profileName) }
     Column(Modifier.fillMaxSize()) {
         PageTitle("Настройки", back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("Аккаунт", style = MaterialTheme.typography.headlineSmall)
+            Text("Твой профиль", style = MaterialTheme.typography.headlineSmall)
+            Text("Работает без регистрации. Библиотека, избранное и история хранятся на этом телефоне; облачной синхронизации нет.")
+            OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth(),
+                singleLine = true, label = { Text("Как тебя называть") })
+            FilledTonalButton(onClick = { rename(name) }, enabled = name.trim().isNotEmpty() && name.trim() != profileName) {
+                Text("Сохранить имя")
+            }
             if (state.session.signedIn) {
-                Text(state.session.name, style = MaterialTheme.typography.titleLarge)
-                Text(state.session.email); Text(state.session.base, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(onClick = logout, enabled = !state.screen.busy) { Text("Выйти из аккаунта") }
-            } else {
-                Text("Каталог и локальная музыка работают без аккаунта. Сервер нужен для своей библиотеки и миграции Яндекса.")
-                Button(onClick = login, Modifier.fillMaxWidth()) { Text("Войти") }
-                OutlinedButton(onClick = register, Modifier.fillMaxWidth()) { Text("Создать аккаунт") }
+                Text("Сохранено старое подключение. Его библиотека доступна, пока подключение не отключено.",
+                    style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = logout, enabled = !state.screen.busy) { Text("Отключить старую синхронизацию") }
             }
             HorizontalDivider()
             FilledTonalButton(onClick = statistics, Modifier.fillMaxWidth()) {
@@ -716,41 +723,6 @@ private fun space(bytes: Long): String = if (bytes >= 1024L*1024*1024)
     String.format(Locale.getDefault(), "%.2f ГБ", bytes.toDouble()/(1024*1024*1024))
 else String.format(Locale.getDefault(), "%.1f МБ", bytes.toDouble()/(1024*1024))
 
-@Composable private fun Authentication(register: Boolean, state: MusicUiState, back: () -> Unit,
-                                      switch: () -> Unit, submit: (String, String, String, String?) -> Unit) {
-    var base by rememberSaveable { mutableStateOf(state.session.base) }
-    var email by rememberSaveable { mutableStateOf(state.session.email) }
-    var name by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var visible by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize()) {
-        PageTitle(if (register) "Создать аккаунт" else "Войти", back)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(if (register) "Твоя личная\nмузыкальная библиотека." else "С возвращением.", style = MaterialTheme.typography.headlineLarge)
-            Text("Укажи свой сервер приложения. Пароль Яндекса здесь вводить не нужно.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedTextField(base, { base = it }, Modifier.fillMaxWidth(), label = { Text("Адрес сервера") },
-                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-            if (register) OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Имя") }, singleLine = true)
-            OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("Email") },
-                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
-            OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Пароль") },
-                supportingText = { Text("Минимум 8 символов") }, singleLine = true,
-                visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                trailingIcon = { IconButton(onClick = { visible = !visible }) { Glyph(R.drawable.ic_eye, "Показать или скрыть пароль") } })
-            Button(onClick = { submit(base, email, password, if (register) name else null) },
-                Modifier.fillMaxWidth().height(52.dp), enabled = !state.screen.busy) {
-                if (state.screen.busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                else Text(if (register) "Зарегистрироваться" else "Войти")
-            }
-            TextButton(onClick = switch, Modifier.fillMaxWidth()) {
-                Text(if (register) "Уже есть аккаунт? Войти" else "Нет аккаунта? Зарегистрироваться")
-            }
-        }
-    }
-}
-
 @Composable private fun ImportCard(title: String, @DrawableRes icon: Int, content: @Composable ColumnScope.() -> Unit) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -764,7 +736,7 @@ else String.format(Locale.getDefault(), "%.1f МБ", bytes.toDouble()/(1024*1024
 }
 
 @Composable private fun Imports(state: MusicUiState, work: List<androidx.work.WorkInfo>, vm: MusicViewModel,
-                               login: () -> Unit, notifications: () -> Unit, back: () -> Unit) {
+                               notifications: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val browser = LocalUriHandler.current
     var playlistName by rememberSaveable { mutableStateOf("") }
@@ -782,7 +754,7 @@ else String.format(Locale.getDefault(), "%.1f МБ", bytes.toDouble()/(1024*1024
         PageTitle("Добавить свою музыку", back)
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item { ImportCard("ZIP в плейлист", R.drawable.ic_archive) {
-                Text("Все MP3 из архива будут добавлены в отдельный локальный плейлист. Сервер не нужен.")
+                Text("Все MP3 из архива будут добавлены в отдельный локальный плейлист.")
                 OutlinedTextField(playlistName, { playlistName = it }, Modifier.fillMaxWidth(),
                     label = { Text("Название плейлиста") }, placeholder = { Text("По имени архива") }, singleLine = true)
                 Button(onClick = { zipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
@@ -799,7 +771,8 @@ else String.format(Locale.getDefault(), "%.1f МБ", bytes.toDouble()/(1024*1024
                 }
                 if (state.session.signedIn) Button(onClick = { vm.startYandex(includePlaylists) },
                     Modifier.fillMaxWidth(), enabled = !state.screen.busy) { Text("Подключить Яндекс") }
-                else OutlinedButton(onClick = login, Modifier.fillMaxWidth()) { Text("Сначала подключить свой сервер") }
+                else Text("Прямой перенос в этой сборке не настроен. Можно добавить ранее экспортированные MP3 или ZIP.",
+                    style = MaterialTheme.typography.bodySmall)
                 Text("Уже есть ZIP из экспортера? Импортируй его выше — это тоже перенос треков Яндекса.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } }

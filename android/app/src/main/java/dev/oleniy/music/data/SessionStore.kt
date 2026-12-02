@@ -51,6 +51,15 @@ class SessionStore(private val context: Context, scope: CoroutineScope) {
     private val userKey = stringPreferencesKey("user")
     private val nameKey = stringPreferencesKey("name")
     private val emailKey = stringPreferencesKey("email")
+    private val profileKey = stringPreferencesKey("local-profile-name")
+    val profileName = context.settings.data.map { it[profileKey] ?: "Слушатель" }
+        .catch { emit("Слушатель") }.stateIn(scope, SharingStarted.Eagerly, "Слушатель")
+
+    suspend fun renameProfile(name: String) {
+        val clean = name.trim()
+        require(clean.length in 1..60) { "Имя должно содержать от 1 до 60 символов" }
+        context.settings.edit { it[profileKey] = clean }
+    }
 
     init {
         scope.launch {

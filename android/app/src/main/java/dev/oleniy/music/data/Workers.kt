@@ -20,7 +20,7 @@ import java.io.File
 import java.io.IOException
 import java.util.zip.ZipFile
 
-private fun Context.importForeground(id: Int, text: String): ForegroundInfo {
+internal fun Context.importForeground(id: Int, text: String): ForegroundInfo {
     val manager = getSystemService(NotificationManager::class.java)
     manager.createNotificationChannel(NotificationChannel("imports", "Импорт музыки", NotificationManager.IMPORTANCE_LOW))
     val notification = NotificationCompat.Builder(this, "imports").setSmallIcon(R.drawable.ic_music)
@@ -29,7 +29,7 @@ private fun Context.importForeground(id: Int, text: String): ForegroundInfo {
     else ForegroundInfo(id, notification)
 }
 
-private fun readMetadata(file: File, fallback: String): Triple<String, String, Long> {
+internal fun readMetadata(file: File, fallback: String): Triple<String, String, Long> {
     val reader = MediaMetadataRetriever()
     try {
         reader.setDataSource(file.absolutePath)
@@ -42,7 +42,7 @@ private fun readMetadata(file: File, fallback: String): Triple<String, String, L
     } finally { reader.release() }
 }
 
-private fun Context.allocatableBytes(folder: File): Long {
+internal fun Context.allocatableBytes(folder: File): Long {
     val storage = getSystemService(StorageManager::class.java)
     return storage.getAllocatableBytes(storage.getUuidForPath(folder))
 }

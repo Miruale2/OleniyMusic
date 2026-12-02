@@ -53,6 +53,8 @@ data class PlaylistSummary(
 interface MusicDao {
     @Query("SELECT * FROM tracks ORDER BY title COLLATE NOCASE")
     fun observeTracks(): Flow<List<Track>>
+    @Query("SELECT tracks.* FROM tracks INNER JOIN listening_entries h ON h.trackId = tracks.id WHERE (h.scope = 'device' OR h.scope = :scope) AND (tracks.scope = 'device' OR tracks.scope = :scope) GROUP BY tracks.id ORDER BY MAX(h.lastHeardAt) DESC LIMIT 500")
+    fun history(scope: String): Flow<List<Track>>
     @Query("SELECT * FROM tracks WHERE id = :id")
     suspend fun track(id: String): Track?
     @Upsert suspend fun tracks(items: List<Track>)

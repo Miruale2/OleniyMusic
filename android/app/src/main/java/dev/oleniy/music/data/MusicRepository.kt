@@ -15,6 +15,7 @@ class MusicRepository(val context: Context, val db: MusicDatabase, val api: ApiC
         items.filter { it.scope == "device" || it.scope == session.scope }
     }
     val playlists = api.sessions.current.flatMapLatest { dao.playlists(it.scope) }
+    val history = api.sessions.current.flatMapLatest { dao.history(it.scope) }
 
     suspend fun seed() {
         if (dao.track("demo-aurora") != null) return
