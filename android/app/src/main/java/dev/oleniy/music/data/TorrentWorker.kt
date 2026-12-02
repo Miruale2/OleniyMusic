@@ -20,6 +20,7 @@ class TorrentWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             setForeground(getForegroundInfo())
             folder.mkdirs()
             val graph=(applicationContext as MusicApplication).graph
+            val quality = graph.preferences.current().quality
             val (manifest,data)=withTimeout(6*60*60*1000L) {
                 TorrentDownload().download(hash,folder,applicationContext.allocatableBytes(folder)) {
                     setProgress(workDataOf("message" to it))
@@ -49,7 +50,7 @@ class TorrentWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                             }
                         }
                         val (title,artist,duration)=readMetadata(partial,audio.path.substringAfterLast('/'))
-                        val packed=graph.offline.store(partial) { setProgress(workDataOf("message" to "$it · ${index+1}")) }
+                        val packed=graph.offline.store(partial, quality, consumeSource = true) { setProgress(workDataOf("message" to "$it · ${index+1}")) }
                         try {
                             graph.database.withTransaction {
                                 graph.repository.dao.tracks(listOf(Track(trackId,title,artist,durationMs=duration,

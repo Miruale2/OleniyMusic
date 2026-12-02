@@ -82,7 +82,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     val player = PlayerConnection(application, viewModelScope)
     val playback = player.playback
     val profileName = graph.sessions.profileName
+    val preferences = graph.preferences.values.stateIn(viewModelScope, SharingStarted.Eagerly, MusicPreferences())
     fun renameProfile(name: String) = action { graph.sessions.renameProfile(name) }
+    fun setQuality(value: AudioQuality) { viewModelScope.launch { graph.preferences.setQuality(value); events.send("Качество новых импортов: ${value.label}") } }
+    fun setDesign(value: AppDesign) { viewModelScope.launch { graph.preferences.setDesign(value) } }
     val statistics = graph.statistics.statistics.stateIn(viewModelScope,
         SharingStarted.WhileSubscribed(5000), Statistics())
     private val stored = MutableStateFlow(StorageSummary())

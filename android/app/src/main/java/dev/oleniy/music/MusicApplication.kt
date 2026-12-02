@@ -20,6 +20,8 @@ class MusicApplication : Application() {
 class AppGraph(context: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val sessions = SessionStore(context, scope)
+    val preferences = UserPreferences(context)
+    val localImports = kotlinx.coroutines.sync.Mutex()
     val database = Room.databaseBuilder(context, MusicDatabase::class.java, "music-v2.db")
         .addMigrations(MusicDatabase.MIGRATION_1_2, MusicDatabase.MIGRATION_2_3).build()
     val api = ApiClient(sessions)

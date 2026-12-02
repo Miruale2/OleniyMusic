@@ -16,6 +16,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -67,6 +69,49 @@ private val LightPalette = lightColorScheme(
     onSurface = Color(0xFF1B1B23), onSurfaceVariant = Color(0xFF464650),
     outline = Color(0xFF777681), outlineVariant = Color(0xFFC8C5D3),
 )
+private val CyberDarkPalette = darkColorScheme(
+    primary = Color(0xFFFFD600), onPrimary = Color(0xFF1A1700), primaryContainer = Color(0xFF5B4D00),
+    onPrimaryContainer = Color(0xFFFFE56B), secondary = Color(0xFF00E5FF), onSecondary = Color(0xFF002F35),
+    secondaryContainer = Color(0xFF004F58), onSecondaryContainer = Color(0xFF82F3FF),
+    tertiary = Color(0xFFFF3D81), background = Color(0xFF080A0E), surface = Color(0xFF0D1117),
+    surfaceContainer = Color(0xFF131A21), surfaceContainerHigh = Color(0xFF1B252E),
+    onSurface = Color(0xFFE7F1F2), onSurfaceVariant = Color(0xFFA8B9BC),
+    outline = Color(0xFF65787C), outlineVariant = Color(0xFF26383D),
+)
+private val ForestPalette = lightColorScheme(
+    primary = Color(0xFF286A42), onPrimary = Color.White, primaryContainer = Color(0xFFB2F1C5),
+    onPrimaryContainer = Color(0xFF00210D), secondary = Color(0xFF52654F), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFD5E8CE), onSecondaryContainer = Color(0xFF101F10),
+    tertiary = Color(0xFF75602C), background = Color(0xFFF8FBF5), surface = Color(0xFFF8FBF5),
+    surfaceContainer = Color(0xFFEAF3E7), surfaceContainerHigh = Color(0xFFDDEBDD),
+    onSurface = Color(0xFF191D19), onSurfaceVariant = Color(0xFF414941),
+    outline = Color(0xFF717970), outlineVariant = Color(0xFFC1CCC0),
+)
+private val MonoDarkPalette = darkColorScheme(
+    primary = Color.White, onPrimary = Color.Black, primaryContainer = Color(0xFF3A3A3A),
+    onPrimaryContainer = Color.White, secondary = Color(0xFFBDBDBD), onSecondary = Color.Black,
+    secondaryContainer = Color(0xFF303030), onSecondaryContainer = Color.White,
+    tertiary = Color(0xFFE0E0E0), background = Color.Black, surface = Color(0xFF080808),
+    surfaceContainer = Color(0xFF151515), surfaceContainerHigh = Color(0xFF222222),
+    onSurface = Color.White, onSurfaceVariant = Color(0xFFBDBDBD),
+    outline = Color(0xFF858585), outlineVariant = Color(0xFF444444),
+)
+private val MonoLightPalette = lightColorScheme(
+    primary = Color.Black, onPrimary = Color.White, primaryContainer = Color(0xFFE0E0E0),
+    onPrimaryContainer = Color.Black, secondary = Color(0xFF4A4A4A), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE8E8E8), onSecondaryContainer = Color.Black,
+    tertiary = Color(0xFF333333), background = Color.White, surface = Color.White,
+    surfaceContainer = Color(0xFFF0F0F0), surfaceContainerHigh = Color(0xFFE2E2E2),
+    onSurface = Color.Black, onSurfaceVariant = Color(0xFF444444),
+    outline = Color(0xFF666666), outlineVariant = Color(0xFFBDBDBD),
+)
+private val LocalDesign = staticCompositionLocalOf { AppDesign.GOOGLE }
+
+@Composable private fun designShape() = when (LocalDesign.current) {
+    AppDesign.CYBERPUNK -> CutCornerShape(topStart = 0.dp, topEnd = 16.dp, bottomEnd = 0.dp, bottomStart = 16.dp)
+    AppDesign.MONO -> RoundedCornerShape(2.dp)
+    else -> MaterialTheme.shapes.large
+}
 
 @Composable private fun Glyph(@DrawableRes id: Int, label: String?, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
     Icon(painterResource(id), label, modifier, tint)
@@ -74,7 +119,41 @@ private val LightPalette = lightColorScheme(
 
 @Composable
 fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit>) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkPalette else LightPalette) {
+    val preferences by vm.preferences.collectAsStateWithLifecycle()
+    val dark = isSystemInDarkTheme()
+    val colors = when (preferences.design) {
+        AppDesign.CYBERPUNK -> CyberDarkPalette
+        AppDesign.FOREST -> ForestPalette
+        AppDesign.MONO -> if (dark) MonoDarkPalette else MonoLightPalette
+        AppDesign.GOOGLE -> if (dark) DarkPalette else LightPalette
+    }
+    val shapes = if (preferences.design == AppDesign.CYBERPUNK) Shapes(
+        extraSmall = CutCornerShape(0.dp), small = CutCornerShape(2.dp),
+        medium = CutCornerShape(4.dp), large = CutCornerShape(6.dp), extraLarge = CutCornerShape(8.dp)
+    ) else if (preferences.design == AppDesign.MONO) Shapes(
+        extraSmall = RoundedCornerShape(0.dp), small = RoundedCornerShape(2.dp), medium = RoundedCornerShape(2.dp),
+        large = RoundedCornerShape(4.dp), extraLarge = RoundedCornerShape(4.dp)
+    ) else Shapes()
+    val baseTypography = Typography()
+    val typography = if (preferences.design == AppDesign.CYBERPUNK || preferences.design == AppDesign.MONO) baseTypography.copy(
+        headlineLarge = baseTypography.headlineLarge.copy(fontFamily = FontFamily.Monospace),
+        headlineMedium = baseTypography.headlineMedium.copy(fontFamily = FontFamily.Monospace),
+        titleLarge = baseTypography.titleLarge.copy(fontFamily = FontFamily.Monospace),
+        titleMedium = baseTypography.titleMedium.copy(fontFamily = FontFamily.Monospace),
+        labelLarge = baseTypography.labelLarge.copy(fontFamily = FontFamily.Monospace),
+    ) else baseTypography
+    val view = androidx.compose.ui.platform.LocalView.current
+    SideEffect {
+        val window = (view.context as? android.app.Activity)?.window
+        if (window != null) androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
+            val light = preferences.design == AppDesign.FOREST ||
+                preferences.design in listOf(AppDesign.GOOGLE, AppDesign.MONO) && !dark
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
+    }
+    CompositionLocalProvider(LocalDesign provides preferences.design) {
+    MaterialTheme(colorScheme = colors, shapes = shapes, typography = typography) {
         val state by vm.state.collectAsStateWithLifecycle()
         val catalog by vm.catalog.collectAsStateWithLifecycle()
         val playback by vm.playback.collectAsStateWithLifecycle()
@@ -181,7 +260,8 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
                     composable("settings") {
                         LaunchedEffect(Unit) { vm.refreshStorage() }
                         Settings(state, { nav.popBackStack() }, vm::logout, storage, vm::optimizeLibrary,
-                            { nav.navigate("statistics") }, { nav.navigate("imports") }, profileName, vm::renameProfile)
+                            { nav.navigate("statistics") }, { nav.navigate("imports") }, profileName, vm::renameProfile,
+                            preferences, vm::setQuality, vm::setDesign, vm::refreshStorage)
                     }
                     composable("statistics") {
                         StatisticsPage(statistics, { nav.popBackStack() }, vm::clearStatistics)
@@ -194,11 +274,19 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
         }
     }
 }
+}
 
 @Composable private fun PageTitle(title: String, back: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+    Column {
     TopAppBar(title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = { if (back != null) IconButton(onClick = back) { Glyph(R.drawable.ic_back, "Назад") } },
         actions = actions, windowInsets = WindowInsets(0, 0, 0, 0))
+    if (LocalDesign.current == AppDesign.CYBERPUNK) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Text("// OLENIY AUDIO", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+        Spacer(Modifier.width(12.dp))
+        HorizontalDivider(Modifier.weight(1f).align(Alignment.CenterVertically), color = MaterialTheme.colorScheme.primary)
+    }
+    }
 }
 
 @Composable private fun Artwork(id: String, modifier: Modifier = Modifier, image: String = "", query: ArtworkQuery? = null) {
@@ -210,12 +298,13 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
     }
     var failed by remember(resolved, image) { mutableStateOf(false) }
     val displayImage = if (!failed) resolved ?: image else image
-    val colors = listOf(Color(0xFF5A69A2), Color(0xFF6C5D92), Color(0xFF59699A), Color(0xFF8373AF))
+    val colors = if (LocalDesign.current == AppDesign.GOOGLE) listOf(Color(0xFF5A69A2), Color(0xFF6C5D92), Color(0xFF59699A), Color(0xFF8373AF))
+        else listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.secondaryContainer)
     val color = colors[(id.hashCode().ushr(1)) % colors.size]
-    Box(modifier.clip(RoundedCornerShape(12.dp)).background(
-        Brush.linearGradient(listOf(color, Color(0xFF35304E)))),
+    Box(modifier.clip(designShape()).background(
+        Brush.linearGradient(listOf(color, if (LocalDesign.current == AppDesign.GOOGLE) Color(0xFF35304E) else MaterialTheme.colorScheme.surfaceContainerHigh))),
         contentAlignment = Alignment.Center) {
-        Glyph(R.drawable.ic_music, null, Modifier.fillMaxSize(.4f), tint = Color(0xFFE4DCFF))
+        Glyph(R.drawable.ic_music, null, Modifier.fillMaxSize(.4f), tint = if (LocalDesign.current == AppDesign.GOOGLE) Color(0xFFE4DCFF) else MaterialTheme.colorScheme.onPrimaryContainer)
         if (displayImage.isNotBlank()) AsyncImage(
             model = ImageRequest.Builder(LocalContext.current).data(displayImage).crossfade(true).apply {
                 val host = runCatching { java.net.URI(displayImage).host.orEmpty() }.getOrDefault("")
@@ -242,7 +331,7 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
         })
         Column(Modifier.padding(horizontal = 20.dp)) {
             OutlinedTextField(catalog.query, vm::searchCatalog, Modifier.fillMaxWidth(),
-                placeholder = { Text("Песни, исполнители") }, singleLine = true, shape = RoundedCornerShape(28.dp),
+                placeholder = { Text("Песни, исполнители") }, singleLine = true, shape = designShape(),
                 leadingIcon = { Glyph(R.drawable.ic_search, null) },
                 trailingIcon = {
                     if (catalog.query.isNotBlank()) IconButton(onClick = { vm.searchCatalog("") }) {
@@ -432,7 +521,7 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
         Column(Modifier.padding(horizontal = 20.dp)) {
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text("Трек или исполнитель") },
-                leadingIcon = { Glyph(R.drawable.ic_search, null) }, singleLine = true, shape = RoundedCornerShape(18.dp))
+                leadingIcon = { Glyph(R.drawable.ic_search, null) }, singleLine = true, shape = designShape())
             Spacer(Modifier.height(8.dp))
         }
         if (state.screen.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -482,7 +571,7 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
 
 @Composable private fun MiniPlayer(playback: PlaybackState, artwork: String, open: () -> Unit, toggle: () -> Unit) {
     Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clickable(onClick = open),
-        shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        shape = designShape(), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Artwork(playback.id, Modifier.size(42.dp), artwork); Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -682,7 +771,8 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
 
 @Composable private fun Settings(state: MusicUiState, back: () -> Unit, logout: () -> Unit, storage: StorageSummary,
                                 optimize: () -> Unit, statistics: () -> Unit, imports: () -> Unit,
-                                profileName: String, rename: (String) -> Unit) {
+                                profileName: String, rename: (String) -> Unit, preferences: MusicPreferences,
+                                quality: (AudioQuality) -> Unit, design: (AppDesign) -> Unit, refreshStorage: () -> Unit) {
     var confirmOptimize by remember { mutableStateOf(false) }
     var name by rememberSaveable(profileName) { mutableStateOf(profileName) }
     Column(Modifier.fillMaxSize()) {
@@ -701,6 +791,30 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
                 OutlinedButton(onClick = logout, enabled = !state.screen.busy) { Text("Отключить старую синхронизацию") }
             }
             HorizontalDivider()
+            Text("Оформление", style = MaterialTheme.typography.headlineSmall)
+            AppDesign.entries.forEach { option ->
+                OutlinedCard(onClick = { design(option) }, Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = preferences.design == option, onClick = { design(option) })
+                        Column(Modifier.weight(1f)) {
+                            Text(option.label, style = MaterialTheme.typography.titleMedium)
+                            Text(option.detail, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+            Text("Качество офлайн-музыки", style = MaterialTheme.typography.headlineSmall)
+            AudioQuality.entries.forEach { option ->
+                Row(Modifier.fillMaxWidth().selectable(selected = preferences.quality == option,
+                    onClick = { quality(option) }).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = preferences.quality == option, onClick = null)
+                    Spacer(Modifier.width(10.dp))
+                    Column { Text(option.label); Text(option.detail, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            Text("Это битрейт AAC, не разрядность. Выбор применяется к новым загрузкам и импорту с момента запуска задачи. 320 кбит/с не восстанавливает детали, которых уже нет в исходнике.",
+                style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider()
             FilledTonalButton(onClick = statistics, Modifier.fillMaxWidth()) {
                 Glyph(R.drawable.ic_stats, null); Spacer(Modifier.width(8.dp)); Text("Статистика прослушиваний")
             }
@@ -709,12 +823,14 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
             Text("Защищено: ${storage.protected} · старых файлов: ${storage.legacy}")
             if (storage.originalBytes > storage.bytes)
                 Text("Экономия: ${space(storage.originalBytes-storage.bytes)}", color = MaterialTheme.colorScheme.primary)
-            Text("Новые загрузки и ZIP: сжатие с потерями до целевых 64 кбит/с и шифрование AES-GCM. Расшифровка — только в памяти, буфер плеера около 10 секунд. Шифрование само по себе размер не уменьшает.")
-            Text("1000 треков по 3–4 минуты при 64 кбит/с — примерно 1,5–2 ГБ, а не несколько мегабайт.",
+            Text("ZIP читается по одному файлу без копии архива. В приложении сохраняются только защищённые контейнеры; исходный ZIP остаётся в выбранной папке. Одинаковое аудио повторно не копируется.")
+            Text("Текущий режим: ${preferences.quality.label}. AAC сжимает с потерями; AES-GCM защищает, но не уменьшает размер. Исходник сохраняется, если кодировщик недоступен или результат крупнее.")
+            Text("За 4 минуты: примерно 1,9 МБ на 64, 3,8 МБ на 128 и 9,6 МБ на 320 кбит/с. Во время импорта нужно место для одного исходника и его контейнера.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedButton(onClick = { confirmOptimize = true }, Modifier.fillMaxWidth(), enabled = storage.legacy > 0) {
-                Text("Сжать и защитить старые треки")
+            OutlinedButton(onClick = { confirmOptimize = true }, Modifier.fillMaxWidth(), enabled = storage.legacy + storage.protected > 0) {
+                Text("Пересжать библиотеку · ${preferences.quality.label}")
             }
+            TextButton(onClick = refreshStorage) { Text("Обновить размер") }
             TextButton(onClick = imports) { Text("Прогресс импорта и оптимизации") }
             Text("Удаление приложения удалит аудио и ключ расшифровки. Ключ не экспортируется.")
             Text("Архитектура", style = MaterialTheme.typography.titleLarge)
@@ -723,7 +839,7 @@ fun MusicApp(vm: MusicViewModel, initiallyPlayer: Boolean, openPlayer: Flow<Unit
     }
     if (confirmOptimize) AlertDialog(onDismissRequest = { confirmOptimize = false },
         title = { Text("Оптимизировать офлайн-библиотеку?") },
-        text = { Text("Сжатие до целевых 64 кбит/с уменьшает качество. Старые внутренние файлы удаляются только после успешного сохранения контейнера. Ваши исходные ZIP и файлы за пределами приложения не меняются. Процесс может занять время.") },
+        text = { Text("Будет использован режим ${preferences.quality.label}. Повторное сжатие может ухудшить звук; увеличение битрейта качество не восстановит. Если контейнер не стал меньше, прежний останется. Исходные ZIP вне приложения не удаляются. Процесс может занять время.") },
         confirmButton = { TextButton(onClick = { confirmOptimize = false; optimize() }) { Text("Оптимизировать") } },
         dismissButton = { TextButton(onClick = { confirmOptimize = false }) { Text("Отмена") } })
 }
@@ -811,6 +927,7 @@ else String.format(Locale.getDefault(), "%.1f МБ", bytes.toDouble()/(1024*1024
                                notifications: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val browser = LocalUriHandler.current
+    val preferences by vm.preferences.collectAsStateWithLifecycle()
     var playlistName by rememberSaveable { mutableStateOf("") }
     var includePlaylists by rememberSaveable { mutableStateOf(true) }
     val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -826,11 +943,12 @@ else String.format(Locale.getDefault(), "%.1f МБ", bytes.toDouble()/(1024*1024
         PageTitle("Добавить свою музыку", back)
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item { ImportCard("ZIP в плейлист", R.drawable.ic_archive) {
-                Text("Все MP3 из архива будут добавлены в отдельный локальный плейлист.")
+                Text("Чтение по одному треку без копии ZIP. Аудио → ${preferences.quality.label} → защищённые контейнеры и отдельный плейлист. MP3, AAC/M4A, FLAC, Ogg/Opus и WAV.")
+                Text("Качество меняется в настройках. Исходный архив остаётся в вашей папке — после проверки импорта его можно удалить самостоятельно.", style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(playlistName, { playlistName = it }, Modifier.fillMaxWidth(),
                     label = { Text("Название плейлиста") }, placeholder = { Text("По имени архива") }, singleLine = true)
                 Button(onClick = { zipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
-                    Modifier.fillMaxWidth()) { Glyph(R.drawable.ic_archive, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Выбрать ZIP") }
+                    Modifier.fillMaxWidth()) { Glyph(R.drawable.ic_archive, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Импортировать ZIP в контейнеры") }
                 OutlinedButton(onClick = { audioPicker.launch(arrayOf("audio/*", "application/ogg")) }, Modifier.fillMaxWidth()) {
                     Text("Добавить отдельный аудиофайл")
                 }

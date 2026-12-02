@@ -12,13 +12,14 @@ import androidx.core.net.toUri
 import androidx.work.*
 import androidx.room.withTransaction
 import dev.oleniy.music.storage.StoredAudio
+import dev.oleniy.music.storage.EncryptedAudio
 import dev.oleniy.music.MusicApplication
 import dev.oleniy.music.R
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withLock
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
-import java.util.zip.ZipFile
 
 internal fun Context.importForeground(id: Int, text: String): ForegroundInfo {
     val manager = getSystemService(NotificationManager::class.java)
@@ -50,101 +51,86 @@ internal fun Context.allocatableBytes(folder: File): Long {
 class LocalImportWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun getForegroundInfo() = applicationContext.importForeground(120, "Импорт в локальную библиотеку")
 
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    override suspend fun doWork(): Result = (applicationContext as MusicApplication).graph.localImports.withLock { import() }
+
+    private suspend fun import(): Result = withContext(Dispatchers.IO) {
         val graph = (applicationContext as MusicApplication).graph
+        val quality = graph.preferences.current().quality
         val dao = graph.repository.dao
         val uri = (inputData.getString("uri") ?: return@withContext Result.failure()).toUri()
         val name = inputData.getString("name") ?: "Моя музыка"
         val zip = inputData.getBoolean("zip", false)
         val playlistId = "import:$id"
         val folder = File(applicationContext.filesDir, "tracks").apply { mkdirs() }
-        val archive = File(applicationContext.filesDir, "import-$id.zip")
-        val temporary = File(applicationContext.filesDir, "import-$id.partial")
+        val staging = File(applicationContext.filesDir, "import-staging/$id").apply { mkdirs() }
         var imported = 0
+        var reused = 0
         var skipped = 0
+        var bytes = 0L
+        var sourceBytes = 0L
         try {
             setForeground(getForegroundInfo())
             dao.playlist(Playlist(playlistId, name))
-            if (zip && !archive.exists()) {
-                applicationContext.contentResolver.openInputStream(uri).use { source ->
-                    requireNotNull(source) { "Нет доступа к архиву. Выберите его заново" }
-                    temporary.outputStream().use { output ->
-                        val buffer = ByteArray(256*1024)
-                        while (true) {
-                            ensureActive()
-                            val size = source.read(buffer)
-                            if (size < 0) break
-                            output.write(buffer, 0, size)
-                        }
-                    }
-                }
-                check(temporary.renameTo(archive)) { "Не удалось сохранить архив" }
-            }
-            suspend fun save(index: Int, entryName: String, source: java.io.InputStream) {
-                val trackId = ImportPolicy.safeId(id.toString(), index, entryName)
+            suspend fun save(index: Int, entryName: String, source: File, hash: String) {
+                // Content identity avoids a second container when importing the same ZIP again,
+                // even under another filename. Profile/library metadata stays on the existing track.
+                val trackId = "local:sha256:$hash"
                 val existing = dao.track(trackId)
-                if (existing != null) {
+                if (existing?.localPath?.let { File(it).isFile } == true && quality.matchesStored(existing.storageCodec)) {
                     dao.items(listOf(PlaylistItem(playlistId, trackId, index)))
-                    imported++
+                    reused++
                     return
                 }
-                val partial = File(folder, "$trackId.partial")
                 var stored: StoredAudio? = null
                 var saved = false
                 try {
-                    partial.outputStream().use { output ->
-                        val buffer = ByteArray(256*1024)
-                        while (true) {
-                            ensureActive()
-                            val size = source.read(buffer)
-                            if (size < 0) break
-                            output.write(buffer, 0, size)
-                        }
-                    }
-                    val (title, artist, duration) = readMetadata(partial, entryName.substringAfterLast('/'))
-                    val packed = graph.offline.store(partial) { stage ->
-                        setProgress(workDataOf("message" to "$stage · ${index + 1}"))
+                    val (title, artist, duration) = readMetadata(source, entryName.substringAfterLast('/'))
+                    val packed = graph.offline.store(source, quality, consumeSource = true) { stage ->
+                        setProgress(workDataOf("processed" to imported + reused + skipped,
+                            "message" to "$stage · ${index + 1}"))
                     }
                     stored = packed
                     graph.database.withTransaction {
                         dao.tracks(listOf(Track(trackId, title, artist, durationMs = duration,
-                            localPath = packed.path, kind = "local", sourceBytes = packed.sourceBytes,
-                            storedBytes = packed.storedBytes, storageCodec = packed.codec)))
+                            localPath = packed.path, kind = "local", liked = existing?.liked ?: false,
+                            sourceBytes = packed.sourceBytes, storedBytes = packed.storedBytes, storageCodec = packed.codec)))
                         dao.items(listOf(PlaylistItem(playlistId, trackId, index)))
                     }
                     saved = true
-                    imported++
-                } finally { partial.delete(); if (!saved) stored?.let { File(it.path).delete() } }
-            }
-            if (zip) {
-                ZipFile(archive).use { file ->
-                    val entries = file.entries().toList().filter { !it.isDirectory && ImportPolicy.isMp3(it.name) }
-                    require(entries.isNotEmpty()) { "В ZIP нет MP3-файлов" }
-                    require(entries.size <= 50000) { "Слишком много файлов в архиве" }
-                    entries.forEachIndexed { index, entry ->
-                        ensureActive()
-                        try {
-                            ImportPolicy.validateEntry(entry.size, entry.compressedSize, applicationContext.allocatableBytes(folder))
-                            file.getInputStream(entry).use { save(index, entry.name, it) }
-                        } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (error: IOException) { throw error }
-                        catch (_: Exception) { skipped++ }
-                        setProgress(workDataOf("processed" to index+1, "total" to entries.size,
-                            "message" to "Добавлено $imported, пропущено $skipped"))
+                    existing?.localPath?.takeIf { it != packed.path }?.let { old ->
+                        val file = File(old)
+                        if (file.canonicalFile.parentFile == folder.canonicalFile) file.delete()
                     }
-                }
-            } else {
-                applicationContext.contentResolver.openInputStream(uri).use {
-                    save(0, inputData.getString("filename") ?: name, requireNotNull(it))
+                    imported++
+                    sourceBytes += packed.sourceBytes
+                    bytes += packed.storedBytes
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (error: IOException) { throw error }
+                catch (_: IllegalArgumentException) { skipped++ }
+                finally { if (!saved) stored?.let { File(it.path).delete() } }
+            }
+            requireNotNull(applicationContext.contentResolver.openInputStream(uri)) {
+                "Нет доступа к файлу. Выберите его заново"
+            }.use { source ->
+                if (zip) {
+                    StreamingImport.archive(source, staging, { applicationContext.allocatableBytes(folder) },
+                        { audio, _, message -> setProgress(workDataOf("processed" to audio, "message" to message)) }, ::save)
+                } else {
+                    val partial = File(staging, "audio.partial")
+                    val hash = StreamingImport.single(source, partial, { applicationContext.allocatableBytes(folder) })
+                    save(0, inputData.getString("filename") ?: name, partial, hash)
                 }
             }
-            Result.success(workDataOf("message" to "Плейлист «$name»: добавлено $imported, пропущено $skipped"))
+            Result.success(workDataOf("message" to "Плейлист «$name»: добавлено $imported, повторно использовано $reused, пропущено $skipped. " +
+                "Контейнеры: ${bytes/1024/1024} МБ из ${sourceBytes/1024/1024} МБ. Копия ZIP не сохраняется."))
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) {
-            Result.failure(workDataOf("message" to (error.message ?: "Ошибка импорта") +
-                ". Уже добавлено: $imported"))
+            Result.failure(workDataOf("message" to (error.message ?: "Ошибка импорта") + ". Уже добавлено: $imported"))
         } finally {
-            archive.delete(); temporary.delete()
+            staging.deleteRecursively()
+            // Remove legacy v0.7 staging artifacts for this same retried WorkRequest.
+            File(applicationContext.filesDir, "import-$id.zip").delete()
+            File(applicationContext.filesDir, "import-$id.partial").delete()
             runCatching { applicationContext.contentResolver.releasePersistableUriPermission(uri,
                 android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         }
@@ -156,6 +142,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val graph = (applicationContext as MusicApplication).graph
+        val quality = graph.preferences.current().quality
         val track = graph.repository.dao.track(inputData.getString("track") ?: "") ?: return@withContext Result.failure()
         val folder = File(applicationContext.filesDir, "tracks").apply { mkdirs() }
         val filename = java.util.UUID.nameUUIDFromBytes(track.id.toByteArray()).toString()
@@ -204,7 +191,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         }
                     }
                     val metadata = readMetadata(partial, track.title)
-                    val packed = graph.offline.store(partial) { stage ->
+                    val packed = graph.offline.store(partial, quality, consumeSource = true) { stage ->
                         setProgress(workDataOf("message" to stage))
                     }
                     val current = graph.repository.dao.track(track.id) ?: track
@@ -229,15 +216,17 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 }
 
-/** Explicit user-triggered conversion of old .audio files. Originals survive any failed conversion. */
+/** Explicit user-triggered conversion; originals survive any failed conversion/DB update. */
 class OptimizeLibraryWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun getForegroundInfo() = applicationContext.importForeground(122, "Оптимизация офлайн-библиотеки")
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    override suspend fun doWork(): Result = (applicationContext as MusicApplication).graph.localImports.withLock { optimize() }
+    private suspend fun optimize(): Result = withContext(Dispatchers.IO) {
         val graph = (applicationContext as MusicApplication).graph
+        val quality = graph.preferences.current().quality
         val scope = inputData.getString("scope").orEmpty()
         val folder = File(applicationContext.filesDir, "tracks").canonicalFile
         val candidates = graph.repository.dao.localTracks().filter {
-            (it.scope == "device" || it.scope == scope) && it.localPath?.endsWith(".opv") != true
+            (it.scope == "device" || it.scope == scope)
         }
         var converted = 0
         var failed = 0
@@ -247,11 +236,35 @@ class OptimizeLibraryWorker(context: Context, params: WorkerParameters) : Corout
             candidates.forEachIndexed { index, track ->
                 ensureActive()
                 val source = File(track.localPath ?: return@forEachIndexed)
+                val decoded = File(folder, "${id}-$index.partial")
                 try {
                     require(source.isFile && source.canonicalFile.parentFile == folder) { "Исходник недоступен" }
-                    val packed = graph.offline.store(source) { stage ->
+                    if (quality == AudioQuality.ORIGINAL && source.extension == "opv") return@forEachIndexed
+                    if (source.extension == "opv" && quality.matchesStored(track.storageCodec)) return@forEachIndexed
+                    val input = if (source.extension == "opv") {
+                        EncryptedAudio.Reader(source, graph.offline.key.existing()).use { reader ->
+                            require(reader.length < applicationContext.allocatableBytes(folder) - ImportPolicy.RESERVE) { "Недостаточно места" }
+                            decoded.outputStream().use { out ->
+                                val buffer = ByteArray(64*1024)
+                                try {
+                                    while (true) {
+                                        ensureActive()
+                                        val count = reader.read(buffer,0,buffer.size)
+                                        if (count < 0) break
+                                        out.write(buffer,0,count)
+                                    }
+                                } finally { buffer.fill(0) }
+                            }
+                        }
+                        decoded
+                    } else source
+                    val packed = graph.offline.store(input, quality, consumeSource = input == decoded) { stage ->
                         setProgress(workDataOf("processed" to index, "total" to candidates.size,
                             "message" to "$stage · ${index + 1}/${candidates.size}"))
+                    }
+                    if (source.extension == "opv" && packed.storedBytes >= source.length()) {
+                        File(packed.path).delete()
+                        return@forEachIndexed
                     }
                     try {
                         graph.repository.dao.offlineFile(track.id, packed.path,
@@ -262,6 +275,7 @@ class OptimizeLibraryWorker(context: Context, params: WorkerParameters) : Corout
                     converted++
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { failed++ }
+                finally { decoded.delete() }
                 setProgress(workDataOf("processed" to index+1, "total" to candidates.size,
                     "message" to "Обработано $converted, ошибок $failed"))
             }

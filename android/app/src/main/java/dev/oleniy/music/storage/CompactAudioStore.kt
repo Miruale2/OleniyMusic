@@ -3,6 +3,7 @@ package dev.oleniy.music.storage
 
 import android.content.Context
 import android.net.Uri
+import dev.oleniy.music.data.AudioQuality
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.transformer.*
@@ -20,8 +21,9 @@ class CompactAudioStore(private val context: Context) {
     private val encoding = Mutex()
     val key = AudioKey()
 
-    /** AAC-LC 64 kbit/s is supported by Android 8+. Already smaller audio is not inflated. */
-    suspend fun store(source: File, onStage: suspend (String) -> Unit = {}): StoredAudio = encoding.withLock {
+    /** Always keep the original when the requested conversion cannot reduce size. */
+    suspend fun store(source: File, quality: AudioQuality, consumeSource: Boolean = false,
+                      onStage: suspend (String) -> Unit = {}): StoredAudio = encoding.withLock {
         withContext(Dispatchers.IO) {
             val folder = File(context.filesDir, "tracks").apply { mkdirs() }
             // Immutable unique container versions: replacing an offline copy cannot corrupt
@@ -35,17 +37,28 @@ class CompactAudioStore(private val context: Context) {
             var selected = source
             var codec = "исходный"
             try {
-                onStage("Сжатие аудио · AAC 64 кбит/с")
                 encoded.delete()
-                try {
-                    withTimeout(90 * 60 * 1000L) { encode(source, encoded) }
-                    if (encoded.length() in 1 until size) { selected = encoded; codec = "AAC 64 кбит/с" }
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) {
-                    // Keep valid input if a device encoder cannot handle it, but still encrypt it.
-                    codec = "исходный · кодировщик недоступен"
+                if (quality != AudioQuality.ORIGINAL) {
+                    onStage("Сжатие аудио · AAC ${quality.kbps} кбит/с")
+                    try {
+                        val result = withTimeout(90 * 60 * 1000L) { encode(source, encoded, quality.kbps * 1000) }
+                        if (encoded.length() in 1 until size) {
+                            selected = encoded
+                            val actual = result.averageAudioBitrate.takeIf { it > 0 }?.let { (it + 500)/1000 }
+                            codec = "AAC · цель ${quality.kbps} кбит/с" + (actual?.let { " · факт $it" } ?: "")
+                        } else codec = "исходный · сжатие не уменьшило размер"
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) {
+                        // Never silently use 64 when the user requested 128/320.
+                        codec = "исходный · AAC ${quality.kbps} недоступен"
+                    }
                 }
                 ensureActive()
+                // Encoding has finished; only one plaintext input remains alongside the
+                // selected representation during encryption, not input+encoded+container.
+                if (selected == encoded) {
+                    if (consumeSource) source.delete()
+                } else encoded.delete()
                 onStage("Шифрование офлайн-контейнера")
                 val job = currentCoroutineContext()
                 EncryptedAudio.write(selected, partial, key.getOrCreate()) { job.ensureActive() }
@@ -59,14 +72,14 @@ class CompactAudioStore(private val context: Context) {
         }
     }
 
-    private suspend fun encode(source: File, destination: File) = withContext(Dispatchers.Main.immediate) {
-        suspendCancellableCoroutine<Unit> { continuation ->
+    private suspend fun encode(source: File, destination: File, bitrate: Int) = withContext(Dispatchers.Main.immediate) {
+        suspendCancellableCoroutine<ExportResult> { continuation ->
             val encoder = DefaultEncoderFactory.Builder(context)
-                .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(64_000).build()).build()
+                .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(bitrate).build()).build()
             val transformer = Transformer.Builder(context).setAudioMimeType(MimeTypes.AUDIO_AAC)
                 .setEncoderFactory(encoder).addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                        if (continuation.isActive) continuation.resume(Unit)
+                        if (continuation.isActive) continuation.resume(exportResult)
                     }
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
                         if (continuation.isActive) continuation.resumeWithException(exportException)
