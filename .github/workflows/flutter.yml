@@ -1,0 +1,66 @@
+name: Flutter platforms
+on:
+  push:
+    paths: ['flutter/**', '.github/workflows/flutter.yml']
+  pull_request:
+    paths: ['flutter/**', '.github/workflows/flutter.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: flutter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed lib test integration_test
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: android
+            command: flutter build apk --debug
+            artifact: flutter/build/app/outputs/flutter-apk/app-debug.apk
+          - os: macos-latest
+            platform: macos
+            command: flutter build macos --release
+            artifact: flutter/build/macos/Build/Products/Release/*.app
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        if: matrix.platform == 'android'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - run: flutter pub get
+        working-directory: flutter
+      - run: ${{ matrix.command }}
+        working-directory: flutter
+      - run: flutter test integration_test -d macos
+        if: matrix.platform == 'macos'
+        working-directory: flutter
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oleniy-${{ matrix.platform }}
+          path: ${{ matrix.artifact }}
+          if-no-files-found: error

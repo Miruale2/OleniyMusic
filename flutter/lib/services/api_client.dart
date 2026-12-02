@@ -1,0 +1,401 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import '../models.dart';
+
+class ApiException implements Exception {
+  final String message;
+
+  /// Zero indicates a local validation, transport, or unsupported-operation error.
+  final int statusCode;
+
+  const ApiException(this.message, {this.statusCode = 0});
+
+  @override
+  String toString() => message;
+}
+
+class ApiClient {
+  final http.Client _client;
+  final bool _ownsClient;
+  final Duration timeout;
+  Session? session;
+
+  ApiClient({
+    http.Client? client,
+    this.session,
+    this.timeout = const Duration(seconds: 60),
+  }) : _client = client ?? http.Client(),
+       _ownsClient = client == null;
+
+  /// The backend is served at an origin, without an /api prefix or URL options.
+  static String normalizeBase(String value) {
+    try {
+      if (_hasUserInfo(value.trim())) throw const FormatException();
+      final uri = Uri.parse(value.trim());
+      if ((uri.scheme != 'http' && uri.scheme != 'https') ||
+          !uri.hasAuthority ||
+          uri.host.isEmpty ||
+          uri.authority.contains('@') ||
+          uri.hasQuery ||
+          uri.hasFragment ||
+          (uri.path.isNotEmpty && uri.path != '/') ||
+          (uri.hasPort && (uri.port < 1 || uri.port > 65535))) {
+        throw const FormatException();
+      }
+      return Uri(
+        scheme: uri.scheme,
+        host: uri.host.toLowerCase(),
+        port: uri.hasPort ? uri.port : null,
+      ).toString();
+    } on FormatException {
+      throw const ApiException(
+        'Введите адрес сервера http:// или https:// без пути, параметров и логина',
+      );
+    }
+  }
+
+  Future<Session> authenticate(
+    String base,
+    String email,
+    String password, {
+    String? name,
+  }) async {
+    final normalized = normalizeBase(base);
+    final result = await _send(
+      normalized,
+      '/api/auth/${name == null ? 'login' : 'register'}',
+      method: 'POST',
+      body: {
+        'email': email.trim(),
+        'password': password,
+        if (name != null) 'display_name': name.trim(),
+      },
+    );
+    final user = _object(result['user']);
+    final authenticated = Session(
+      base: normalized,
+      email: _string(user, 'email'),
+      displayName: _string(user, 'display_name'),
+      userId: _string(user, 'id'),
+      token: _string(result, 'token'),
+    );
+    session = authenticated;
+    return authenticated;
+  }
+
+  Future<List<Track>> tracks() {
+    final current = _requireSession();
+    return _trackPages('/api/catalog/tracks', current);
+  }
+
+  Future<List<Playlist>> playlists() async {
+    final current = _requireSession();
+    final result = await _authenticated('/api/catalog/playlists', current);
+    final playlists = <Playlist>[];
+    for (final item in _items(result)) {
+      final remoteId = _string(item, 'id');
+      // The list endpoint returns a count only; fetch membership separately.
+      final tracks = await _trackPages(
+        '/api/catalog/playlists/${Uri.encodeComponent(remoteId)}/tracks',
+        current,
+      );
+      playlists.add(
+        Playlist(
+          id: 'server:${current.scope}:$remoteId',
+          title: _string(item, 'title'),
+          scope: current.scope,
+          trackIds: tracks.map((track) => track.id).toList(),
+        ),
+      );
+    }
+    return playlists;
+  }
+
+  Future<List<Track>> playlistTracks(String id) {
+    final current = _requireSession();
+    final remoteId = _remoteId(id, current);
+    return _trackPages(
+      '/api/catalog/playlists/${Uri.encodeComponent(remoteId)}/tracks',
+      current,
+    );
+  }
+
+  Future<void> favorite(Track track, bool liked) async {
+    final current = _requireSession();
+    if (track.kind != 'server' || track.scope != current.scope) {
+      throw const ApiException('Войдите в аккаунт владельца трека');
+    }
+    final remoteId = _remoteId(track.id, current);
+    if (track.remoteId.isNotEmpty && track.remoteId != remoteId) {
+      throw const ApiException('Идентификатор трека не соответствует аккаунту');
+    }
+    await _authenticated(
+      '/api/catalog/tracks/${Uri.encodeComponent(remoteId)}/favorite',
+      current,
+      method: liked ? 'PUT' : 'DELETE',
+    );
+  }
+
+  Future<void> logout() async {
+    final current = session;
+    if (current == null) return;
+    try {
+      await _authenticated('/api/auth/logout', current, method: 'POST');
+    } finally {
+      if (identical(session, current)) session = null;
+    }
+  }
+
+  Future<Map<String, dynamic>> importUrl(String url) async {
+    // import_api.py exposes ZIP upload and Yandex device OAuth, not URL import.
+    throw const ApiException(
+      'Сервер не поддерживает импорт по ссылке. Доступны ZIP и импорт Яндекс Музыки',
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> importJobs() async {
+    final result = await request('/api/upload/imports');
+    return _items(result);
+  }
+
+  Future<Map<String, dynamic>> request(
+    String path, {
+    String method = 'GET',
+    Map<String, dynamic>? body,
+  }) => _authenticated(path, _requireSession(), method: method, body: body);
+
+  Uri streamUri(String remoteId) {
+    final current = _requireSession();
+    return _streamUri(_remoteId(remoteId, current), current);
+  }
+
+  /// Apply only to this session's streamUri, never to external media/artwork.
+  Map<String, String> get mediaHeaders {
+    if (session == null) return const {};
+    final current = _requireSession();
+    return Map<String, String>.unmodifiable({
+      'Authorization': 'Bearer ${current.token}',
+    });
+  }
+
+  void close() {
+    if (_ownsClient) _client.close();
+  }
+
+  Session _requireSession() {
+    final current = session;
+    if (current == null || current.token.isEmpty || current.userId.isEmpty) {
+      throw const ApiException('Подключите сервер и войдите в аккаунт');
+    }
+    normalizeBase(current.base);
+    return current;
+  }
+
+  void _checkSession(Session current) {
+    if (!identical(session, current)) {
+      throw const ApiException('Аккаунт изменился. Повторите запрос');
+    }
+  }
+
+  Future<Map<String, dynamic>> _authenticated(
+    String path,
+    Session current, {
+    String method = 'GET',
+    Map<String, dynamic>? body,
+  }) async {
+    _checkSession(current);
+    try {
+      final result = await _send(
+        current.base,
+        path,
+        method: method,
+        body: body,
+        authorization: current,
+      );
+      _checkSession(current);
+      return result;
+    } on ApiException catch (error) {
+      if (error.statusCode == 401 && identical(session, current)) {
+        session = null;
+      }
+      rethrow;
+    }
+  }
+
+  Future<List<Track>> _trackPages(String path, Session current) async {
+    final result = <Track>[];
+    while (true) {
+      final page = await _authenticated(
+        '$path?limit=200&offset=${result.length}',
+        current,
+      );
+      final items = _items(page);
+      for (final item in items) {
+        final remoteId = _string(item, 'id');
+        result.add(
+          Track(
+            id: 'server:${current.scope}:$remoteId',
+            remoteId: remoteId,
+            title: _string(item, 'title'),
+            artist: _string(item, 'artist'),
+            album: item['album'] as String? ?? '',
+            durationMs: (item['duration_ms'] as num?)?.toInt() ?? 0,
+            liked: item['liked'] as bool? ?? false,
+            status: item['status'] as String? ?? 'ready',
+            source: _streamUri(remoteId, current).toString(),
+            kind: 'server',
+            scope: current.scope,
+          ),
+        );
+      }
+      final total = page['total'];
+      if (total is! int || total < 0) {
+        throw const ApiException('В ответе сервера отсутствует число треков');
+      }
+      if (items.isEmpty || result.length >= total) return result;
+    }
+  }
+
+  Uri _streamUri(String remoteId, Session current) => Uri.parse(
+    '${normalizeBase(current.base)}/api/stream/${Uri.encodeComponent(remoteId)}',
+  );
+
+  String _remoteId(String id, Session current) {
+    final prefix = 'server:${current.scope}:';
+    if (id.startsWith(prefix)) {
+      id = id.substring(prefix.length);
+    } else if (id.startsWith('server:')) {
+      throw const ApiException(
+        'Объект принадлежит другому серверу или аккаунту',
+      );
+    }
+    if (id.isEmpty || id == '.' || id == '..') {
+      throw const ApiException('Пустой или неверный идентификатор');
+    }
+    return id;
+  }
+
+  static bool _sameOrigin(Uri first, Uri second) =>
+      first.scheme == second.scheme &&
+      first.host.toLowerCase() == second.host.toLowerCase() &&
+      first.port == second.port;
+
+  // Uri canonicalization can remove an empty userinfo (https://@host).
+  static bool _hasUserInfo(String value) =>
+      RegExp(r'^(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?//[^/?#]*@').hasMatch(value);
+
+  Future<Map<String, dynamic>> _send(
+    String base,
+    String path, {
+    String method = 'GET',
+    Map<String, dynamic>? body,
+    Session? authorization,
+  }) async {
+    final origin = Uri.parse(normalizeBase(base));
+    late final Uri uri;
+    try {
+      uri = origin.resolve(path);
+      if (_hasUserInfo(path) ||
+          !_sameOrigin(origin, uri) ||
+          uri.authority.contains('@') ||
+          uri.hasFragment ||
+          (authorization != null &&
+              !_sameOrigin(
+                uri,
+                Uri.parse(normalizeBase(authorization.base)),
+              ))) {
+        throw const ApiException(
+          'Запрос разрешён только к адресу вашего сервера',
+        );
+      }
+    } on FormatException {
+      throw const ApiException('Неверный адрес запроса');
+    }
+    final request = http.Request(method.toUpperCase(), uri)
+      ..followRedirects = false
+      ..maxRedirects = 0
+      ..headers['Accept'] = 'application/json';
+    if (authorization != null) {
+      request.headers['Authorization'] = 'Bearer ${authorization.token}';
+    }
+    if (body != null) {
+      request.headers['Content-Type'] = 'application/json; charset=utf-8';
+      request.body = jsonEncode(body);
+    }
+    late final http.Response response;
+    try {
+      // One deadline covers both receiving headers and consuming the body.
+      response = await (() async {
+        final streamed = await _client.send(request);
+        return http.Response.fromStream(streamed);
+      })().timeout(timeout);
+    } on TimeoutException {
+      throw const ApiException('Сервер не ответил вовремя. Повторите запрос');
+    } on http.ClientException {
+      throw const ApiException('Не удалось подключиться к серверу');
+    }
+    final status = response.statusCode;
+    if (status >= 300 && status < 400) {
+      throw ApiException(
+        'Сервер вернул перенаправление HTTP $status. Укажите конечный адрес сервера',
+        statusCode: status,
+      );
+    }
+    dynamic decoded;
+    try {
+      decoded = response.bodyBytes.isEmpty
+          ? <String, dynamic>{}
+          : jsonDecode(utf8.decode(response.bodyBytes));
+    } on FormatException {
+      throw ApiException(
+        'Сервер вернул HTTP $status вместо JSON',
+        statusCode: status,
+      );
+    }
+    if (status < 200 || status >= 300) {
+      throw ApiException(_errorMessage(decoded, status), statusCode: status);
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw ApiException('Неверный формат ответа сервера', statusCode: status);
+    }
+    return decoded;
+  }
+
+  static String _errorMessage(dynamic json, int status) {
+    final detail = json is Map ? json['detail'] : null;
+    if (detail is String && detail.trim().isNotEmpty) return detail;
+    if (detail is List) {
+      final messages = detail.whereType<Map>().map((error) {
+        final location = error['loc'];
+        final field = location is List
+            ? location.where((part) => part != 'body').join('.')
+            : '';
+        return '${field.isEmpty ? '' : '$field: '}${error['msg'] ?? 'Неверное значение'}';
+      }).toList();
+      if (messages.isNotEmpty) return messages.join('; ');
+    }
+    return 'Ошибка запроса: HTTP $status';
+  }
+
+  static Map<String, dynamic> _object(dynamic value) {
+    if (value is Map<String, dynamic>) return value;
+    throw const ApiException('Неверный формат объекта в ответе сервера');
+  }
+
+  static String _string(Map<String, dynamic> json, String key) {
+    final value = json[key];
+    if (value is String && value.isNotEmpty) return value;
+    throw ApiException('В ответе сервера отсутствует поле $key');
+  }
+
+  static List<Map<String, dynamic>> _items(Map<String, dynamic> json) {
+    final items = json['items'];
+    if (items is! List) {
+      throw const ApiException('В ответе сервера отсутствует список items');
+    }
+    return items.map(_object).toList();
+  }
+}

@@ -1,3 +1,26 @@
+# Олений Music · Flutter
+
+Основной кроссплатформенный клиент находится в [`flutter/`](flutter/README.md).
+Один Dart-код обслуживает **Android, iOS, macOS и Windows**. Python backend и его API
+сохранены. Исходный Kotlin-клиент в `android/` оставлен для сравнения и работы со
+старой библиотекой; Flutter использует собственное хранилище.
+
+```sh
+cd flutter
+flutter pub get
+flutter run -d macos       # на macOS
+# flutter run -d windows   # на Windows
+# flutter run             # подключённое Android/iOS-устройство
+```
+
+Требования, сборки, проверенные возможности и ограничения:
+[документация Flutter-клиента](flutter/README.md).
+Автоматические сборки четырёх платформ: [Flutter CI](.github/workflows/flutter.yml).
+
+---
+
+Следующие разделы описывают предыдущий Android-клиент и существующий сервер.
+
 # Олений Пенис · музыкальный MVP
 
 ## Версия 0.8 — потоковый ZIP, выбор качества и оформления

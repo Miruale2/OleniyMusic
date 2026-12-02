@@ -1,0 +1,483 @@
+# LibraryStore implementation and validation
+
+Authored and verified by the main storage agent. Implementation changes are limited to flutter/lib/services/library_store.dart and the explicitly requested flutter/test/library_store_test.dart, with this notes.md recording evidence as requested by the workspace instructions. Shared models are imported from ../models.dart; no duplicate models, controller edits, pubspec edits or playback edits.
+
+## Dependency integration
+
+Parent should pin archive: ">=4.7.1 <5.0.0" in pubspec.yaml. Already documented in library_store.dart. Requires crypto and path; caller supplies private directory (path_provider). flutter_secure_storage/cryptography are not used here. Local pubspec.lock resolves archive 4.7.1.
+
+## Behavior and limits
+
+SHA-256 local content IDs; media/<sha256>/audio.<extension>; dedup independent of extension. Copies originals using streams; saveDownload retains ID/source/kind/account scope/all metadata and adds localPath. ZIP uses InputFileStream, ZipDecoder.decodeStream(verify: true), ArchiveFile.writeContent to bounded OutputFileStream, worker isolate, bounded metadata preflight, CRC validation and staging cleanup in finally. No content/readAsBytes for imported archives. ZIP audio hashing is a second sequential disk pass.
+
+Limits: 10,000 ZIP entries, 32 MiB central directory, 2 GiB per entry/file/download, 8 GiB total advertised expanded archive content, 200:1 ratio for entries >1 MiB. All archive entries checked, even skipped non-audio entries. Only stored and deflate methods. Links, special files, traversal paths, encrypted entries and split archives rejected. Nested ZIPs not recursed. Audio type is extension-based; codec support is player-dependent. Filename stems become title; no tag/artwork/duration extraction.
+
+Read/write metadata is explicit; importing media does not add metadata automatically. JSON is encoded as a snapshot, flushed in same-filesystem temporary storage and renamed over library.json. Per-instance serialization; no cross-process/store locks. Media publication errors can leave unreferenced committed files. Hard crashes can leave staging; finally handles normal errors, not process death. No directory fsync / power-loss guarantee. Use local private storage.
+
+Audio and JSON are CLEARTEXT. Credentials must be stored separately in secure storage. AES-GCM is not implemented; playback/decryption integration is needed before enabling encrypted media.
+
+## Reproducible checked-in tests
+
+cd /Users/ash/Downloads/OleniyMusic/flutter
+/tmp/oleniy-flutter-sdk/bin/flutter test test/library_store_test.dart --reporter expanded
+Result: 31 tests passed on macOS arm64. Self-contained Dart-generated fixtures, including 128 MiB ZIP generated/consumed with bounded buffers. No Python or system zip needed by checked-in tests. Tests cover snapshots, replacement, failures/recovery, concurrency, imports, downloads, deduplication, progress, cleanup, malicious/invalid ZIPs, CRC/forged sizes, and byte accounting.
+
+/tmp/oleniy-flutter-sdk/bin/flutter test --reporter expanded
+Result: 109 tests passed. Full output: /tmp/oleniy-store-check/flutter-test.log
+
+/tmp/oleniy-flutter-sdk/bin/flutter analyze lib/services/library_store.dart test/library_store_test.dart
+Result: No issues found. Output: /tmp/oleniy-store-check/flutter-analyze.log
+
+## Windows replacement source evidence
+
+https://raw.githubusercontent.com/dart-lang/sdk/3.14.0/runtime/bin/file_win.cc
+Retrieved into /tmp/oleniy-store-check/file_win.cc
+RenameHelper at lines 781-815: line 799 flags = MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING; line 813 MoveFileExW(old_path, new_path, flags).
+File::Rename at lines 817-820 delegates to RenameHelper(kIsFile,...).
+Thus existing regular-file replacement is supported without a service-level delete. The directory-symlink special case in Dart is rejected by this service before metadata rename. This is source verification, not a Windows runtime or power-failure test. Filesystem/permissions/open-handle failures still propagate. Replacement test is portable and ready for Windows CI; symlink-creation test skips Windows because privileges can be required.
+SDK API contract also documents existing file/link replacement: /tmp/oleniy-flutter-sdk/bin/cache/dart-sdk/lib/io/file.dart lines 281-284.
+
+## Earlier exploratory artifacts
+
+/tmp/oleniy-store-check/package/verify.dart (22 standalone runtime checks)
+/tmp/oleniy-store-check/fixtures/ (exploratory ZIP fixtures, including 128 MiB fixture)
+Earlier CRC-fixture mistake in the new Flutter tests corrected: level 0 still selected deflate; fixture now explicitly selects CompressionType.none before changing a payload byte. Corrected CRC test passes.
+
+# Flutter migration — orchestrator integration
+
+Task: replace the Android-only client with Flutter supporting macOS, Windows,
+iOS and Android. Original Kotlin client/backend retained, primary README now
+points to flutter/. This is application migration; pwn-specific commands and
+exploit.py do not apply. No binary addresses or exploit offsets are involved.
+
+## Assignment and evidence
+
+- Sartre (models/API): lib/models.dart, services/api_client.dart,
+  test/api_client_test.dart, test/models_test.dart. Reads backend/music/
+  auth.py, catalog.py, stream.py, import_api.py, common.py. Temp backend
+  verification in /tmp/oleniy-api-check exercised real SQLite/FastAPI login,
+  registration, 205-track pagination, favorite PUT/DELETE, playlists, logout,
+  and Range 206. Parent independently ran checked-in tests. Header timeout test
+  originally stalled on fixture cleanup; agent corrected with completers.
+- Ampere (theme/widgets): app_theme.dart, widgets.dart; four Kotlin-equivalent
+  themes and callback-based components. Parent integrated buildTheme in app.
+- Ptolemy (public catalog): services/public_catalog.dart,
+  test/public_catalog_test.dart. 18 offline fixture tests. Agent live verification:
+  top/search/next pages had 48 items; resolve reached approved CDN, HTTP 206
+  audio/mpeg. Public network availability remains outside fixture guarantees.
+- Halley (storage): services/library_store.dart, test/library_store_test.dart;
+  31 tests including streaming 128 MiB ZIP, malicious paths, CRC, concurrency,
+  replacement and cleanup. Details in preceding storage section. File.rename
+  Windows replacement verified against Dart source; Windows runtime pending.
+- Boole (P2P): services/torrents.dart, test/torrents_test.dart;
+  20 tests with actual local HTTP/UDP/TCP fixtures, BEP 9 metadata, SHA-1
+  verification, malicious paths, failed peers/recovery, cancellation, timeouts.
+  Agent ran three final repetitions. No public torrent download claimed.
+- Archimedes (crypto): services/encrypted_audio.dart,
+  test/encrypted_audio_test.dart; 34 tests for chunked AES-256-GCM, authenticated
+  header/index/EOF, corrupt/truncated/swapped chunks, concurrent loopback Range,
+  invalid key and shutdown. Parent integrated key generation in secure storage,
+  encrypt -> metadata save -> delete managed plaintext ordering.
+- Hume (verifier/playback): read-only review found account/play races,
+  overwritten favorites, missing Track.status, missing lifecycle owner,
+  missing startup sync and UI bypassing focus. Parent patched controller/UI;
+  agent patched only services/playback.dart with serialized operations and
+  generations, focus-aware toggle, callback error forwarding, cancellation,
+  idempotent cleanup. Parent verified actual native playback independently.
+- Orchestrator: controller.dart/main.dart, native platform projects/manifests,
+  entitlements, CI, build script, docs, native integration tests, final builds.
+
+## Parent verification commands and observed results
+
+Environment: Darwin arm64, Xcode available; Flutter/Dart absent from PATH.
+Installed temporary SDK using:
+  git clone --depth 1 --branch stable https://github.com/flutter/flutter.git /tmp/oleniy-flutter-sdk
+  /tmp/oleniy-flutter-sdk/bin/flutter --version
+Observed Flutter 3.50.1, Dart 3.14.0. CocoaPods installed via brew install cocoapods.
+Flutter generated Android/iOS/macOS/Windows runners with flutter create.
+
+Commands run from flutter/ unless specified:
+  flutter analyze --no-fatal-infos
+  dart analyze lib test integration_test
+Result: no errors/warnings, six informational Flutter 3.50 Material deprecations.
+Standard Material import deliberately retained.
+
+  flutter test --reporter expanded
+Final observed result: 163 tests passed.
+Full parent log: /tmp/oleniy-all-tests-final.log.
+
+  flutter test integration_test -d macos --reporter expanded
+Result: 2 tests passed. Full log: /tmp/oleniy-integration-final.log.
+One test opens a real encrypted MP3 through local HTTP, checks native libmpv
+position, seeks to 12 seconds, pauses/resumes/stops. Other creates actual
+MusicController with path_provider/Keychain, loads/saves library and key,
+plays demo, opens library/settings, changes persisted themes, closes resources.
+macOS foreground request returned 1 in headless environment; native tests still
+executed and passed. Screen capture unavailable (no display capture); no visual
+inspection claimed. Earlier integration fixtures assumed a visible lazy row
+and desktop-only settings text; corrected to inspect model/choose mobile
+settings tooltip. Actual controller startup succeeds.
+
+  flutter build macos --debug
+Result: success. Started binary and queried VM service ext.flutter.debugDumpApp;
+confirmed Bootstrap -> OleniyApp widget tree. Temp /tmp/oleniy-widget-tree.json.
+Initial build with keychain-access-groups needed development signing. Fixed by
+using macOS login Keychain (useDataProtectionKeyChain false), keeping sandbox
+network client/server and user-selected read access. Secrets remain in Keychain.
+
+  flutter build macos --release
+Result: success, build/macos/Build/Products/Release/Oleniy Music.app (69.5 MB).
+Log: /tmp/oleniy-macos-release.log. audio_session native plugin emits an upstream
+unused-expression warning; Xcode script phase / SPM adoption warnings upstream.
+
+  flutter build ios --simulator --debug
+Result: success, build/ios/iphonesimulator/Runner.app. Physical iOS signing and
+on-device foreground/background playback not verified. Android build downloads
+its SDK/NDK dependencies; final result appended below when available.
+
+Windows: source runner/CMake, plugins, and GitHub Actions windows-latest release
+build added. Cannot build Windows from macOS; no Windows success claimed. CI
+workflow has not been pushed or executed by this session.
+
+## Integration limitations
+
+Flutter README lists feature parity gaps: original-quality imports only (no
+AAC 64/128/320 transcoder/recompression), no tag scanning/external cover matching,
+artist/genre subpages/radio, no Room/Android Keystore migration or WorkManager
+continuation. Source documents untouched. Device lockscreen/Bluetooth/sleep
+verification and release credentials outstanding. Backend itself unchanged.
+Previous LibraryStore section's cleartext limitation refers to that low-level
+service; production controller now seals returned media using EncryptedAudio.
+Transient import staging and JSON metadata remain unencrypted as documented.
+
+## Final integration/build updates
+
+Final parent suite: 163 passed (/tmp/oleniy-all-tests-final.log).
+Final native integration suite: 2 passed (/tmp/oleniy-integration-final.log).
+Repeated iOS simulator build after all code changes: success
+(/tmp/oleniy-ios-final.log).
+Repeated macOS release build with original deer app icon restored on all
+platforms: success, 69.8 MB (/tmp/oleniy-macos-release-final.log).
+Icon generated using AppKit from the existing Android vector path, then sips
+resized to platform catalogs; no new design/AI raster generation.
+Format check of lib/test/integration_test: 20 files, 0 changes.
+Analyzer: no errors/warnings, 7 info notices for Flutter Material deprecations.
+YAML parsed with Ruby; bash -n scripts/build-flutter.sh and git diff --check pass.
+
+Initial long Android build failed when integration_test was added to pubspec
+while Gradle was still downloading SDK/NDK; generated registrant referenced a
+plugin not present in that running Gradle configuration. Rebuilt after pub get.
+This was an in-session concurrent dependency change; no workaround/hardcoded
+registrant was committed. Final Android result follows.
+
+Final Android build: SUCCESS.
+  flutter build apk --debug
+Output: build/app/outputs/flutter-apk/app-debug.apk, ~180 MiB debug universal APK.
+Log: /tmp/oleniy-android-final.log; warm rebuild 92.4 seconds.
+  $ANDROID_SDK/build-tools/36.0.0/apksigner verify --verbose .../app-debug.apk
+Result: Verifies; v2=true; one signer.
+  aapt dump badging .../app-debug.apk
+Result: dev.oleniy.music, versionCode=9, versionName=1.0.0,
+minSdk=26, targetSdk=36, network/wake lock/foreground media permissions.
+SHA-256: 0a1d3e242346338eb2eaa6fa3d782ab04b85d795638e11bd4f76327379bff2fc
+adb devices: no devices attached; no Android runtime success claimed.
+file macOS release / iOS simulator executables confirms universal x86_64+arm64.
+Windows build and physical Android/iOS device tests remain unexecuted.
+
+# Artwork, albums and artist top (follow-up)
+
+User asked for reliable song artwork, visible albums, navigation to artists and
+playback of their songs in top order. Parent split independent work:
+- Kant: PublicCatalog artist/relative+lazy artwork parsing and tests; then
+  services/artist_top.dart + tests. Hitmox native artist listing has no verified
+  popularity sorting. Real Deezer /search/artist + /artist/ID/top inspected.
+  Live KDRR id 14016655: 1 top record (1024646912); ENZRO id 338605861: 6 records,
+  primary artist may differ but contributor id verified. Provider rank numeric
+  differs from /top ordering, so original endpoint order retained. Parent curl
+  independently confirmed exact KDRR search and trusted tracklist endpoint.
+- Rawls: expanded Track + Album; services/music_metadata.dart, models/tests.
+  Public iTunes exact recording matching, bounded/rate-limited lookup, artwork
+  fallback, exact-artist releases, disc/track ordered album songs. Discovery
+  metadata has no playback URI; preview URLs are deliberately never used.
+  Agent live KDRR: exact album cover, 16 releases, 13 songs on album.
+- Gibbs: services/artwork_cache.dart + tests. Streamed, bounded, authenticated
+  backend-independent covers; Hitmox headers; approved HTTPS hosts including
+  actual cdn-images.dzcdn.net; local app-private embedded art; atomic disk cache,
+  4 concurrent jobs, dedup, negative caching, retry/dispose. Metadata wait 90sec
+  accommodates rate-limited queue; binary requests still timed out separately.
+- Hegel: services/local_metadata.dart + tests; audio_metadata_reader 1.8.1,
+  parsing on isolate before encryption, embedded image <=8MiB, app-private art.
+  23 tests include ID3v2.3/2.4, FLAC image, corrupt sizes, sparse 3GiB WAV.
+  Service bounds ID3/WAV/FLAC; dependency other containers/nested lengths are
+  not universally bounded. Does not read the entire audio into RAM itself.
+- Hubble: read-only review found unavailable discovery item blocking next(),
+  and processing server source shadowing usable catalog. Parent fixed both:
+  explicit play success/failure, bounded ranked scan, usable source selection,
+  exact recording match; concurrent selection generation cancels scan.
+- Parent: widgets/artwork.dart disk-backed lazy loading and identity reset,
+  ArtworkScope above MaterialApp; widget cover update/cache test; controller
+  metadata merge/persistence/account checks, import tags before sealing, album
+  grouping; widgets/discovery_page.dart with ranked Deezer top + native catalog
+  fallback labelled truthfully, Top/All songs switch, albums and track lists;
+  main links artist via subtitle/menu/player and album via menu/player/library.
+  Full streams resolve from private library or exact Hitmox recording; queue
+  preserves provider ranking/disc order, skips unavailable full versions.
+  Cached local art also passed to AudioService mediaItem for system controls.
+
+Parent checks:
+  flutter test --reporter expanded
+  Result: 271 tests passed, /tmp/oleniy-discovery-tests-final.log.
+  flutter test test/artwork_widget_test.dart
+  Real Image.file decodes cache and changes track image without stale snapshot.
+  flutter test test/discovery_navigation_test.dart
+  Rank order -> album navigation, truthful fallback, Apple/Hitmox ID separation.
+  flutter test test/discovery_queue_test.dart
+  Missing ranked entry skipped; processing server never shadows ready catalog.
+  flutter test integration_test -d macos
+  Existing 2 native tests passed after discovery integration,
+  /tmp/oleniy-discovery-native.log.
+
+Builds after changes:
+  flutter build macos --release -> success 70.7MB,
+    /tmp/oleniy-discovery-macos.log
+  flutter build apk --debug -> success,
+    /tmp/oleniy-discovery-android.log
+  flutter build ios --simulator --debug -> success,
+    /tmp/oleniy-discovery-ios.log
+Windows source/CI retained; Windows runtime not executed.
+Extra embedded-album native UI fixture being checked separately below.
+
+Follow-up final checks / version 1.1.0+10:
+- Parent live end-to-end /tmp/oleniy-discovery-live.dart:
+  top KDRR -> 1 song; first Слишком многого хотим! -> 4 exact full Hitmox
+  matches -> resolved s2.deliciouspeaches.com; iTunes -> 16 albums,
+  first Сбежим - EP -> 5 album tracks.
+  Output /tmp/oleniy-discovery-live.log. This checks live source resolution,
+  not just mocked ordering. Regional/catalog availability still varies.
+- Native embedded-album fixture generates ID3v2.3 MP3 with real PNG, imports,
+  extracts tags/art, AES seals audio, reloads JSON into new controller, opens
+  Library -> Albums -> album, decodes local Image and plays encrypted track.
+  /tmp/oleniy-album-native.log passed. Fixture uses in-memory secure storage
+  because an extra unsigned test launch stalled on host Keychain access;
+  actual Keychain and normal app startup remain covered by existing app_test.
+- Full final native suite (all three fixtures) rerun after final integration;
+  result recorded below. Log /tmp/oleniy-discovery-native-final.log.
+- Full 271 test suite passed after all UI/queue tests.
+- Version bumped to 1.1.0+10, main settings label updated.
+- Final 1.1.0 macOS release and Android debug builds successful:
+  /tmp/oleniy-discovery-macos-final.log (70.7MB)
+  /tmp/oleniy-discovery-android-final.log
+- Updated README documents albums/artists/top sources, offline cover cache,
+  reimport for old encrypted files whose tags were never recorded, no previews,
+  truthful missing top/full recording behavior.
+
+Native CI test fixture adjustment: repeated launches of ad-hoc unsigned binaries
+can block on the host's login Keychain prompt before app_test's first UI frame.
+This was observed again on the final sequential suite. Both album_library_test
+and app_test now use FlutterSecureStorage.setMockInitialValues for deterministic
+CI, while the actual path_provider/media_kit/image decoding/filesystem/crypto
+remain native. Earlier standalone actual Keychain startup passed; repeated
+unsigned launch behavior is not claimed fixed by an application data workaround.
+Production still uses secure system storage, and signed distribution remains the
+expected path. Final sequential suite rerun after isolating test credentials.
+Final sequential native integration suite: 3 tests passed (00:38),
+/tmp/oleniy-discovery-native-final.log. Includes tags -> encrypted storage reload
+-> local cover decoding -> album navigation -> actual playback, native seek,
+and app navigation/themes. Final source format: 34 files, 0 changes.
+Final analyzer: no errors/warnings; 12 Material import deprecation infos.
+Final iOS simulator 1.1.0 build successful /tmp/oleniy-discovery-ios-final.log.
+Final APK apksigner verifies and aapt reports dev.oleniy.music, version 1.1.0,
+versionCode 10, minSdk26,targetSdk36. Debug APK ~182MiB universal; macOS release
+~70.7MB. Windows runtime verification remains CI-only/unexecuted locally.
+
+# 1.2 HQ artwork, personalized wave, Android/macOS optimizations
+
+User explicitly limited builds/native testing to Android/macOS. Existing
+Windows/iOS sources retained; CI now verifies on macOS and builds Android/macOS.
+No iOS/Windows builds or tests executed in this update.
+
+Assignments and verification:
+- Laplace owned music_metadata.dart/artwork_cache.dart and their tests:
+  GET itunes.apple.com/search term artist+song, entity=song, limit=10 using Dart
+  Uri.https queryParameters (URLSearchParams is JavaScript and not a Flutter API).
+  Exact recording/version/album checks, original artworkUrl100 retained, HQ
+  requests 3000 then1000 then original; validates actual image decode not HTTP
+  alone. Cache recording key excludes provider id/duration to share search,
+  persisted match/winner/negative TTL and inflight dedup. HQ never calls mutating
+  enrich callback; parent injects shared metadata service. Priority current-cover
+  metadata requests, independent image transfer queue, thumbnail-first behavior.
+  Agent final targeted 70 tests passed. Real decode exposed parent old 1px PNG
+  fixture with invalid IDAT CRC; replaced invalid PNG in widget/native fixtures.
+- Mendel owned recommendations.dart + tests (20+, final tests 22): likes/time/
+  history artist affinity, own+related artists via Deezer, original top order,
+  dedup same recording/provider ids, no previews, artist diversity, bounded HTTP,
+  cache/dispose/offline fallback. Seed fallback keeps same/confirmed related
+  artists, never unrelated library songs. discoveryBudget parameter bounds
+  initial foreground wait; parent uses2s with local files,8s otherwise.
+  Parent live script /tmp/oleniy-wave-recs-live.dart returned10 discovery tracks
+  (Radiohead, Jeff Buckley) in3103ms; all source URIs empty, resolved later by
+  controller. Related artist probe HTTP200 /artist/399/related.
+- Russell owned widgets/mobile_player.dart + test/mobile_player_test.dart:
+  Android primary view without inline queue, large HQ art, navigation/actions,
+  responsive safe scroll,48px controls, streamed timeline/loading, system volume,
+  separate lazy modal queue with selected row and keepWave.12 tests passed incl
+  320px, font2.5, landscape, streams/error paths, lazy queue/wave preservation.
+- Leibniz read-only performance review: confirmed old N-scan/per-row index issue,
+  whole-theme rebuilds, history quadratic stats and metadata write amplification.
+  Parent fixed indexes/cached visible scope, filtered recent lookup, visible-ID
+  statistics set,15s bounded metadata coalescing+no-op check, theme-only listener,
+  streamed playback widgets, lazy desktop queue and thumbnail-sized decode.
+  Review found wave manual selection/refill races; parent patched generations,
+  live queue preservation, refill identity cleanup, next stale guard and Previous
+  wave preservation. Save failure no longer reports opened audio as play failure.
+- Parent controller/UI integration: home My Wave, track/menu/full player similar,
+  refill near queue end, old wave cancellation, no automatic arbitrary global
+  chart. Artwork preview while HQ fetches; shared secure metadata and source
+  covers retained. Main theme not reconstructed for every controller change.
+  Added wave_controller_test with pending manual cancellation/coalesced stale
+  refill/cached immutable view checks.
+
+Parent tests:
+  flutter test --reporter expanded
+  Final result324 tests passed, /tmp/oleniy-wave-tests-final.log.
+  flutter analyze --no-fatal-infos
+  No errors/warnings;15 Material import deprecation infos only.
+  dart format --output=none --set-exit-if-changed lib test integration_test
+  40 files,0 changes. git diff --check passes.
+
+Android actual runtime:
+  SDK emulator -avd Medium_Phone_API_36.1 -no-window -no-audio -no-boot-anim
+    -gpu swiftshader_indirect (log /tmp/oleniy-wave-emulator.log)
+  adb devices -> emulator-5554 device; Android API36.1 arm64.
+  flutter test integration_test/android_player_test.dart -d emulator-5554
+  First fixture used tooltip for textual Queue button; corrected finder.
+  Final updated test starts controller wave via deterministic recommendation
+  fixture, plays actual media_kit demo, opens MobilePlayer, asserts next song
+  absent initially, opens separate queue, plays second song and wave stays active.
+  Result1 test passed; /tmp/oleniy-wave-android-native-final.log.
+  Network recommendation logic separately verified with mocks+live script;
+  runtime uses real native player/file storage with credential mock.
+
+macOS native:
+  flutter test integration_test -d macos --reporter expanded
+  Result4 tests passed, /tmp/oleniy-wave-macos-native-final.log. Native encrypted
+  media/seek, embedded art+album persistence, app/theme/navigation, mini-player.
+  An intermediate failure was invalid fixture PNG after stricter actual decode;
+  fixed fixture. Another live test pointer id collided after offscreen tap;
+  hitTestable navigation finder and explicit pointer ids stabilized fixture.
+  Headless foreground command reports1, but tests execute; credential mock used
+  to avoid unsigned host Keychain dialogs as in previous update.
+
+Parent actual iTunes image check:
+  curl -G https://itunes.apple.com/search --data-urlencode 'term=Radiohead Karma Police'
+    --data-urlencode entity=song --data-urlencode limit=10
+  Exact Radiohead/Karma Police/OK Computer chosen from results, not first result.
+  artworkUrl100 final path replaced with3000x3000bb.jpg -> HTTP200,1153212 bytes.
+  sips -g pixelWidth -g pixelHeight /tmp/oleniy-hq-live.jpg ->3000 x3000.
+  Mock tests separately cover3000 rejection,1000/original success/no-match source
+  retention and warm-disk lookup reuse. API keys not used.
+
+Version1.3.0+12, Android/macOS release build logs:
+  /tmp/oleniy-wave-android-release.log
+  /tmp/oleniy-wave-macos-release.log
+Final build/signature/size results appended after completion.
+
+Final build/install results:
+- macOS release71.0MB built successfully.
+- Android release universal APK82.0MB built successfully, version1.2.0+11,
+  minSdk26,targetSdk36. Build uses existing debug signing configuration, so this
+  is an optimized local release build rather than Play Store production signing.
+- apksigner verify --verbose: verifies, v2=true, one signer.
+- adb install -r app-release.apk: Success.
+- adb shell am start -W ...MainActivity: Status ok, COLD launch2318ms, process5291.
+  This is a single emulator observation, not a statistically measured benchmark.
+- Viewed emulator release screenshot: home/My Wave/card+navigation renders
+  without overflow, file /tmp/oleniy-wave-release-screen.png. Android UI native
+  integration provides queue/full-player assertions in addition to screenshot.
+- Parsed CI matrix -> [android,macos], no iOS/Windows job in this iteration.
+
+Final verifier follow-up patched two additional guards: reject retained scoped
+server/offline tracks before reading local source, and detach stale refill handle
+when replacing a wave. Added offline foreign-account regression;6 focused queue/
+wave guard tests passed. Rebuilt Android/macOS releases after these guards and
+reran full suite (final count below). Final325 count supersedes324 with the additional
+foreign-account regression included. Android/macOS-native results above refer to the same feature
+implementation before these narrow guards, separately covered by focused tests.
+Final post-guard result:325 tests passed (00:08), both release rebuilds successful,
+Android82.0MB decimal (~78MiB), macOS71.0MB. Final APK signature verifies.
+
+# 1.3 macOS mobile player, manual-skip feedback, continuous wave
+
+User requested hidden macOS inline queue, mobile-like macOS UI, replace artist
+when skipped >3 times, and continuing wave. Tests/builds remain Android/macOS.
+
+Assignments:
+- Pauli: main.dart, macOS MainFlutterWindow.swift, macos_player_test.dart. macOS
+  now opens shared MobilePlayer in separate full route with close affordance;
+  queue only opens explicitly. Default Cocoa content480x820,min360x560, restored
+  size/position via autosave; user can still enlarge. Fixed narrow sidebar label
+  overflow. Widget test480x820,360x560,1100x820;1 passed.
+- Locke: recommendations.dart/tests: excludedArtists optional argument and
+  canonical artistKey; bans apply roots/local/discovery/known contributors.
+  Banned seed still anchors related lookup. exploration rotates bounded3-artist
+  windows among10 related results.33 targeted tests, no unverified pagination.
+- Gauss: wave_feedback.dart/tests: cumulative deliberate skips per author in
+  current wave; fourth excludes once, bounded256 counters, immutable snapshots,
+  resets on new wave.9 targeted tests passed.
+- Plato read-only review: identified duplicate current-ID sentinel replay trap,
+  same-song skip count tied to unchanged revision, system Stop retry restart,
+  stale advance coalescing and async failure silence. Parent patched those;
+  no agent code edits. Parent reruns/extra tests documented below.
+- Parent: controller/Playback completion separation, continuous bounded refill,
+  retry, replay guards and tests, MobilePlayer status text, version1.3.0+12.
+
+Behavior:
+- Manual UI Next/native skip increments once per playback occurrence; normal
+  completion uses onCompleted and never records dislike. On fourth deliberate
+  skip author is rejected for current wave, removed from pending queue and
+  filtered in all next discovery/local recycling. New wave resets counters.
+- Refill first excludes history, explores another related window when empty,
+  then relaxes recent-track exclusions/recycles eligible known recordings.
+  Artist bans persist during recycling. Tracks may repeat because catalogs are
+  finite; no claim of infinitely many unique songs. Queue history compacted to
+  prevent duplicate-ID playback cursor traps and unbounded growth.
+- Single eligible recording explicitly replays without duplicate queue entry;
+  each replay changes occurrence revision so four manual skips still reject it.
+- If no eligible source/network available, keep wave active with status and
+  retry5/10/20/40/60seconds. Stop/manual selection cancels retry and old intents.
+  User Stop callback now informs controller; playback errors advance without
+  marking manual skip, repeat-one does not replay known failed source.
+
+Parent evidence:
+  flutter test test/continuous_wave_test.dart test/wave_controller_test.dart test/discovery_queue_test.dart
+  14 passed including4skip replacement/pending removal, natural completions,
+  eight repeated queue advances, single-track replay4skips, background refill
+  no duplicate sentinel, rejected-only waiting, finite ordinary queues.
+  flutter test --reporter expanded
+  354 passed, /tmp/oleniy-continuous-all-tests.log.
+  flutter analyze --no-fatal-infos
+  no errors/warnings; Material deprecations + one unnecessary test import removed.
+  git diff --check and format pass.
+
+Native:
+  flutter test integration_test -d macos
+  4 passed, /tmp/oleniy-continuous-native-macos.log. Shared player/queue fixture
+  now executes on macOS too; natural complete doesn't record skip, manual next
+  does, native stop leaves wave inactive. Same actual media/crypto/file tests.
+  flutter test integration_test/android_player_test.dart -d emulator-5554
+  1 passed, /tmp/oleniy-continuous-native-android.log; API36.1 arm64 emulator.
+  Credentials mocked to avoid unsigned Keychain prompts, audio/filesystem native.
+
+Release builds:
+  flutter build macos --release -> successful71.0MB,
+    /tmp/oleniy-continuous-macos-release.log
+  flutter build apk --release -> final output below,
+    /tmp/oleniy-continuous-android-release.log
+Final1.3 build validation: Android release82.0MB built, apksigner verify passed,
+adb install -r returnedSuccess; macOS release71.0MB built. Both version1.3.0+12.
+No iOS/Windows builds in this turn. Source format44 files0changes/diff checks pass.
+Final verifier caught native-open failure being eligible for fallback replay;
+parent marks failed attempt revision and added regression recovering an earlier
+valid song instead of replaying unopened one. Full suite final355 tests passed;
+releases rebuilt after one-line guard. Existing native4mac+1android checks remain
+applicable, and focused source-failure regression independently verifies guard.

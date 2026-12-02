@@ -60,3 +60,10 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Flutter generated tools and platform dependencies
+**/.dart_tool/
+**/.flutter-plugins-dependencies
+**/Pods/
+**/ephemeral/
+**/.symlinks/
