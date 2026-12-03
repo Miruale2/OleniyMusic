@@ -23,6 +23,11 @@ analyze/test → release build → Android media-service regressions → про�
 достаточно стандартного `GITHUB_TOKEN`, персональный PAT в workflow не нужен.
 Ключ подписи не передаётся в job публикации; после сборки удаляется.
 
+Репозиторий использует Git objects **SHA-256**. Для checkout в Actions явно
+задан `GIT_DEFAULT_HASH=sha256`; без этого Git на runner создаёт SHA-1 repo и
+падает с `mismatched algorithms: client sha1; server sha256` до сборки.
+Checkout выполняется по именованному ref с проверкой ожидаемого commit ID.
+
 ## Один раз: сохранить текущую подпись в GitHub Secrets
 
 SSH-авторизация позволяет push, но **не** настройку Secrets или загрузку

@@ -28,6 +28,9 @@ jobs:
       publish: ${{ steps.existing.outputs.publish }}
     steps:
       - uses: actions/checkout@v5
+        env:
+          # This repository uses SHA-256 Git objects, not the SHA-1 default.
+          GIT_DEFAULT_HASH: sha256
         with:
           # Fetch an advertised ref; verify the SHA below to detect a race.
           ref: ${{ github.ref }}
@@ -83,6 +86,8 @@ jobs:
       ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
     steps:
       - uses: actions/checkout@v5
+        env:
+          GIT_DEFAULT_HASH: sha256
         with:
           ref: ${{ github.ref }}
           persist-credentials: false
