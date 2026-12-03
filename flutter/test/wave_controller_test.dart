@@ -15,6 +15,8 @@ class FakePlayer implements Player {
 }
 
 class FakePlayback implements Playback {
+  @override
+  void publishQueue(List<Track> tracks) {}
   int pauses = 0;
   @override
   Future<void> pause() async {

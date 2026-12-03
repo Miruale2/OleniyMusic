@@ -32,6 +32,8 @@ jobs:
         OLENIY_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         OLENIY_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       run: flutter build apk --release
+    - name: Verify media icons in optimized APK
+      run: python3 scripts/verify-media-apk.py flutter/build/app/outputs/flutter-apk/app-release.apk
     - run: sha256sum flutter/build/app/outputs/flutter-apk/app-release.apk > flutter/build/app/outputs/flutter-apk/app-release.apk.sha256
     - uses: actions/upload-artifact@v4
       with:

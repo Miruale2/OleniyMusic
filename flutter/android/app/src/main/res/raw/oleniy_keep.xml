@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- These names cross the Dart/native boundary as strings. Keep both the
+     built-in controls and the host's notification icon in optimized APKs. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/audio_service_*,@drawable/ic_stat_music" />

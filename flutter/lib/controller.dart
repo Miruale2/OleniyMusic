@@ -344,8 +344,15 @@ class MusicController extends ChangeNotifier {
       notifyListeners();
     };
     playback.onPrevious = previous;
+    playback.onPlayTrack = (id) async {
+      final snapshot = List<Track>.of(queue);
+      final match = snapshot.where((track) => track.id == id).firstOrNull;
+      if (match != null) await play(match, snapshot, keepWave: waveActive);
+    };
     _playerErrors = playback.player.stream.error.listen(_playbackFailed);
     playback.onError = _playbackFailed;
+    playback.onSystemMediaError = (error) =>
+        report(StateError('Не удалось обновить системный плеер: $error'));
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (playback.player.state.playing &&
           !playback.player.state.buffering &&
@@ -998,6 +1005,7 @@ class MusicController extends ChangeNotifier {
       }
       current = latest;
       await playback.open(latest, source, headers: headers);
+      playback.publishQueue(List<Track>.of(queue));
       unawaited(_updatePlaybackArtwork(latest, revision));
       if (revision != _playRevision || _closed || _accountChanging) {
         return false;

@@ -11,8 +11,20 @@ import 'android_widget.dart';
 
 /// Keeps the same player alive while mobile UI is in the background.
 class Playback extends BaseAudioHandler with SeekHandler {
-  Playback({Player? player, this.idleTimeout = const Duration(minutes: 10)})
-    : player = player ?? Player() {
+  Playback({
+    Player? player,
+    this.idleTimeout = const Duration(minutes: 10),
+    Stream<Object>? systemMediaErrors,
+  }) : player = player ?? Player() {
+    // Native MediaSession/notification failures must not be silently dropped.
+    // They are not decoding failures: keep playing rather than skipping the
+    // current track in a recommendation queue.
+    _subscriptions.add(
+      (systemMediaErrors ?? AudioService.asyncError).listen(
+        _reportSystemMediaError,
+        onError: _reportSystemMediaError,
+      ),
+    );
     _subscriptions.add(
       this.player.stream.playing.listen((playing) {
         _publish();
@@ -51,6 +63,7 @@ class Playback extends BaseAudioHandler with SeekHandler {
   final Duration idleTimeout;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   void Function(Object)? onError;
+  void Function(Object)? onSystemMediaError;
   Future<void> _pending = Future<void>.value();
   Future<void>? _closing;
   int _generation = 0;
@@ -61,6 +74,8 @@ class Playback extends BaseAudioHandler with SeekHandler {
   Future<void> Function()? onCompleted;
   void Function()? onStop;
   Future<void> Function()? onPrevious;
+  Future<void> Function(String id)? onPlayTrack;
+  int? _queueIndex;
   Track? _track;
   String? _artworkPath;
   AudioSession? _session;
@@ -84,6 +99,12 @@ class Playback extends BaseAudioHandler with SeekHandler {
               androidNotificationOngoing: false,
               androidStopForegroundOnPause: true,
               androidNotificationIcon: 'drawable/ic_stat_music',
+              artDownscaleWidth: 512,
+              artDownscaleHeight: 512,
+              androidBrowsableRootExtras: {
+                'android.media.browse.CONTENT_STYLE_SUPPORTED': true,
+                'android.media.browse.CONTENT_STYLE_PLAYABLE_HINT': 1,
+              },
               notificationColor: Color(0xff698456),
             ),
           )
@@ -114,6 +135,7 @@ class Playback extends BaseAudioHandler with SeekHandler {
       rethrow;
     }
     handler._syncWidget();
+    handler.androidPlaybackInfo.add(LocalAndroidPlaybackInfo());
     handler._subscriptions.add(
       AudioService.notificationClicked.listen((clicked) {
         if (clicked) AndroidWidget.onOpenPlayer?.call();
@@ -128,10 +150,68 @@ class Playback extends BaseAudioHandler with SeekHandler {
     artist: track.artist,
     album: track.album,
     duration: duration,
-    artUri: _artworkPath == null
+    playable: true,
+    isLive: false,
+    artUri: _artworkPath == null || track.id != _track?.id
         ? _artUri(track.artwork)
         : Uri.file(_artworkPath!),
   );
+
+  /// A real system queue and playable MediaBrowser children, not UI-only state.
+  void publishQueue(List<Track> tracks) {
+    final currentIndex = tracks.indexWhere((track) => track.id == _track?.id);
+    final start = currentIndex >= 500 ? currentIndex - 250 : 0;
+    final items = tracks
+        .skip(start)
+        .take(500)
+        .map((track) => _item(track, Duration(milliseconds: track.durationMs)))
+        .toList();
+    queue.add(items);
+    final index = items.indexWhere((item) => item.id == _track?.id);
+    _queueIndex = index >= 0 ? index : null;
+    _publish();
+  }
+
+  @override
+  Future<List<MediaItem>> getChildren(
+    String parentMediaId, [
+    Map<String, dynamic>? options,
+  ]) async {
+    if (parentMediaId == AudioService.browsableRootId ||
+        parentMediaId == AudioService.recentRootId) {
+      return queue.value.isNotEmpty
+          ? queue.value
+          : [if (mediaItem.value != null) mediaItem.value!];
+    }
+    return [];
+  }
+
+  @override
+  Future<MediaItem?> getMediaItem(String mediaId) async {
+    if (mediaItem.value?.id == mediaId) return mediaItem.value;
+    for (final item in queue.value) {
+      if (item.id == mediaId) return item;
+    }
+    return null;
+  }
+
+  @override
+  Future<void> playFromMediaId(
+    String mediaId, [
+    Map<String, dynamic>? extras,
+  ]) => _consume(() async {
+    if (mediaId == _track?.id) {
+      await play();
+    } else if (queue.value.any((item) => item.id == mediaId)) {
+      await onPlayTrack?.call(mediaId);
+    }
+  });
+  @override
+  Future<void> skipToQueueItem(int index) async {
+    if (index >= 0 && index < queue.value.length) {
+      await playFromMediaId(queue.value[index].id);
+    }
+  }
 
   Uri? _artUri(String? value) {
     final uri = Uri.tryParse(value ?? '');
@@ -162,9 +242,11 @@ class Playback extends BaseAudioHandler with SeekHandler {
         }
         if (!active) throw StateError('Аудиовыход занят другим приложением');
         _track = track;
+        _queueIndex = 0;
         _idleTimer?.cancel();
         _artworkPath = null;
         mediaItem.add(_item(track, Duration(milliseconds: track.durationMs)));
+        queue.add([mediaItem.value!]);
         await player.open(media);
         if (!_current(generation)) {
           await _reset();
@@ -187,6 +269,11 @@ class Playback extends BaseAudioHandler with SeekHandler {
     _track = track;
     _artworkPath = artworkPath ?? _artworkPath;
     mediaItem.add(_item(track, player.state.duration));
+    queue.add(
+      queue.value
+          .map((item) => item.id == track.id ? mediaItem.value! : item)
+          .toList(),
+    );
     _syncWidget();
   }
 
@@ -201,6 +288,12 @@ class Playback extends BaseAudioHandler with SeekHandler {
           MediaControl.stop,
         ],
         systemActions: const {
+          MediaAction.play,
+          MediaAction.pause,
+          MediaAction.playPause,
+          MediaAction.stop,
+          MediaAction.skipToNext,
+          MediaAction.skipToPrevious,
           MediaAction.seek,
           MediaAction.seekForward,
           MediaAction.seekBackward,
@@ -217,6 +310,7 @@ class Playback extends BaseAudioHandler with SeekHandler {
         updatePosition: player.state.position,
         bufferedPosition: player.state.buffer,
         speed: player.state.rate,
+        queueIndex: _queueIndex,
       ),
     );
   }
@@ -235,6 +329,15 @@ class Playback extends BaseAudioHandler with SeekHandler {
       onError?.call(error);
     } catch (_) {
       // Reporting must not produce another unhandled asynchronous error.
+    }
+  }
+
+  void _reportSystemMediaError(Object error, [StackTrace? stackTrace]) {
+    if (_closed) return;
+    try {
+      onSystemMediaError?.call(error);
+    } catch (_) {
+      // A reporting callback must not break the media service error stream.
     }
   }
 
@@ -334,6 +437,8 @@ class Playback extends BaseAudioHandler with SeekHandler {
       _artworkPath = null;
       _trackGeneration = null;
       mediaItem.add(null);
+      queue.add([]);
+      _queueIndex = null;
       _syncWidget();
       playbackState.add(
         PlaybackState(
@@ -374,6 +479,7 @@ class Playback extends BaseAudioHandler with SeekHandler {
     onCompleted = null;
     onStop = null;
     onPrevious = null;
+    onPlayTrack = null;
     return _closing = _serialize(() async {
       try {
         await _cleanup([
@@ -388,6 +494,7 @@ class Playback extends BaseAudioHandler with SeekHandler {
         _subscriptions.clear();
         _session = null;
         onError = null;
+        onSystemMediaError = null;
       }
     });
   }

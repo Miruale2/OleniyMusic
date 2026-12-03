@@ -78,6 +78,8 @@ class _Playback implements Playback {
 }
 
 class _Controller extends ChangeNotifier implements MusicController {
+  int nextCalls = 0;
+  int previousCalls = 0;
   @override
   final _Playback playback = _Playback();
   @override
@@ -120,9 +122,15 @@ class _Controller extends ChangeNotifier implements MusicController {
   @override
   void report(Object error) {}
   @override
-  Future<void> next() async {}
+  Future<void> next() async {
+    nextCalls++;
+  }
+
   @override
-  Future<void> previous() async {}
+  Future<void> previous() async {
+    previousCalls++;
+  }
+
   @override
   Future<void> favorite(Track track) async {}
   @override
@@ -140,6 +148,7 @@ void main() {
   ) async {
     final controller = _Controller();
     final navigator = GlobalKey<NavigatorState>();
+    final observer = PlayerNavigationObserver();
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     addTearDown(() async {
       debugDefaultTargetPlatformOverride = null;
@@ -155,9 +164,11 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         navigatorKey: navigator,
+        navigatorObservers: [observer],
         builder: (_, child) => PersistentPlayerHost(
           controller: controller,
           navigator: navigator,
+          observer: observer,
           child: child!,
         ),
         theme: ThemeData(platform: TargetPlatform.macOS),
@@ -167,7 +178,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(NavigationBar), findsOneWidget);
+    expect(
+      tester
+          .getBottomLeft(find.byKey(const ValueKey('persistent-mini-player')))
+          .dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.byType(NavigationBar)).dy),
+    );
     expect(find.byType(MobilePlayer), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('mini-next')));
+    await tester.tap(find.byKey(const ValueKey('mini-previous')));
+    expect(controller.nextCalls, 1);
+    expect(controller.previousCalls, 1);
     // The mini-player must survive a pushed artist/album/settings route.
     navigator.currentState!.push(
       MaterialPageRoute<void>(
@@ -181,9 +202,18 @@ void main() {
       findsOneWidget,
     );
     await tester.tap(find.text(_track.title));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final opening = tester.widget<SlideTransition>(
+      find.byKey(const ValueKey('player-vertical-transition')),
+    );
+    expect(opening.position.value.dx, 0);
+    expect(opening.position.value.dy, greaterThan(0));
+    expect(opening.position.value.dy, lessThan(1));
     await tester.pumpAndSettle();
 
     expect(find.byType(MobilePlayer), findsOneWidget);
+    expect(find.byKey(const ValueKey('persistent-mini-player')), findsNothing);
     expect(
       Theme.of(tester.element(find.byType(MobilePlayer))).platform,
       TargetPlatform.macOS,

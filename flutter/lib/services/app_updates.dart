@@ -10,7 +10,7 @@ class AppUpdate {
 
 /// GitHub Release discovery only. Android verifies APK signer when installing.
 class AppUpdates {
-  static const currentVersion = '1.3.1';
+  static const currentVersion = '1.3.4';
   static const releases = 'https://github.com/Miruale2/OleniyMusic/releases';
   static const endpoint =
       'https://api.github.com/repos/Miruale2/OleniyMusic/releases/latest';

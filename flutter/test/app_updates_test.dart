@@ -9,28 +9,28 @@ void main() {
     final client = MockClient(
       (_) async => http.Response(
         jsonEncode({
-          'tag_name': 'android-v1.3.2',
+          'tag_name': 'android-v1.3.5',
           'html_url':
-              'https://github.com/Miruale2/OleniyMusic/releases/tag/android-v1.3.2',
+              'https://github.com/Miruale2/OleniyMusic/releases/tag/android-v1.3.5',
           'assets': [
             {
               'browser_download_url':
-                  'https://github.com/Miruale2/OleniyMusic/releases/download/android-v1.3.2/app.apk',
+                  'https://github.com/Miruale2/OleniyMusic/releases/download/android-v1.3.5/app.apk',
             },
           ],
         }),
         200,
       ),
     );
-    expect((await AppUpdates.check(client: client))?.tag, 'android-v1.3.2');
+    expect((await AppUpdates.check(client: client))?.tag, 'android-v1.3.5');
     client.close();
   });
   test('no release, old, prerelease and foreign APK are ignored', () async {
     for (final data in [
       {'tag_name': 'v1.3.0'},
-      {'tag_name': 'v1.3.2', 'prerelease': true},
+      {'tag_name': 'v1.3.5', 'prerelease': true},
       {
-        'tag_name': 'v1.3.2',
+        'tag_name': 'v1.3.5',
         'html_url': 'https://evil.example/release',
         'assets': [],
       },

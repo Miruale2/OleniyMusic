@@ -17,6 +17,12 @@ class StubPlayer implements Player {
 
 class StubPlayback implements Playback {
   final opened = <String>[];
+  List<Track> systemQueue = [];
+  @override
+  void publishQueue(List<Track> tracks) {
+    systemQueue = List.of(tracks);
+  }
+
   int pauses = 0;
   int replays = 0;
   String? failOpenId;

@@ -16,6 +16,8 @@ class FixturePlayer implements Player {
 }
 
 class FixturePlayback implements Playback {
+  @override
+  void publishQueue(List<Track> tracks) {}
   final Player _player = FixturePlayer();
   bool paused = false;
   @override

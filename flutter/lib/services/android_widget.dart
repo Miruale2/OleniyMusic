@@ -6,6 +6,17 @@ class AndroidWidget {
   static const _channel = MethodChannel('dev.oleniy.music/widget');
   static void Function()? onOpenPlayer;
   static bool _ready = false;
+  static Future<Map<String, dynamic>?> mediaStatus() async {
+    if (!Platform.isAndroid) return null;
+    return (await _channel.invokeMapMethod<String, dynamic>('mediaStatus'));
+  }
+
+  static Future<void> notificationSettings() async {
+    if (Platform.isAndroid) {
+      await _channel.invokeMethod<void>('notificationSettings');
+    }
+  }
+
   static Future<void> publish({
     String title = '',
     String artist = '',

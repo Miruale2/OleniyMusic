@@ -54,3 +54,8 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Public MediaBrowser/Controller APIs used by SystemMediaBridge.
+    implementation("androidx.media:media:1.7.0")
+}

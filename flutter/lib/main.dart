@@ -105,6 +105,7 @@ class OleniyApp extends StatefulWidget {
 
 class _OleniyAppState extends State<OleniyApp> {
   final navigator = GlobalKey<NavigatorState>();
+  final playerNavigation = PlayerNavigationObserver();
   MusicController get controller => widget.controller;
   AppUpdate? availableUpdate;
   Future<void> checkUpdate() async {
@@ -142,6 +143,7 @@ class _OleniyAppState extends State<OleniyApp> {
       child: MaterialApp(
         title: 'Олений Music',
         navigatorKey: navigator,
+        navigatorObservers: [playerNavigation],
         builder: (context, child) => Column(
           children: [
             if (availableUpdate != null)
@@ -166,6 +168,7 @@ class _OleniyAppState extends State<OleniyApp> {
               child: PersistentPlayerHost(
                 controller: controller,
                 navigator: navigator,
+                observer: playerNavigation,
                 child: child ?? const SizedBox.shrink(),
               ),
             ),
@@ -620,6 +623,8 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
                           ],
                         ),
                       Expanded(child: pageBody(wide)),
+                      if (c.current != null)
+                        MiniPlayerBar(controller: c, onExpand: showPlayer),
                       if (!wide)
                         NavigationBar(
                           selectedIndex: page < 4 ? page : 0,
@@ -1509,7 +1514,58 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
           }
         },
       ),
-      const Text('Олений Music · Flutter 1.3.1'),
+      ListTile(
+        leading: const Icon(Icons.speaker_phone_outlined),
+        title: const Text('Системный плеер · диагностика'),
+        subtitle: const Text(
+          'Уведомления, медиасессия и управление на экране блокировки',
+        ),
+        onTap: () async {
+          try {
+            final status = await AndroidWidget.mediaStatus();
+            if (!mounted) return;
+            await showDialog<void>(
+              context: context,
+              builder: (dialogContext) => AlertDialog(
+                title: const Text('Системный плеер Android'),
+                content: SingleChildScrollView(
+                  child: SelectableText(
+                    status == null
+                        ? 'Доступно на Android'
+                        : 'Проверяй во время воспроизведения.\n\n'
+                              'Уведомления разрешены: ${status['notificationsAllowed']}\n'
+                              'Музыкальный канал включён: ${status['channelAllowed']}\n'
+                              'Подключение MediaSession: ${status['sessionConnected']}\n'
+                              'Обработчик кнопок подключён: ${status['handlerAttached']}\n'
+                              'Команд от Android: ${status['commandCount']}\n'
+                              'Последняя команда: ${status['lastCommand']}\n'
+                              'Состояние (3 = играет, 2 = пауза): ${status['playbackState']}\n'
+                              'Трек: ${status['title']}\n'
+                              'Очередь: ${status['queueSize']}\n'
+                              'MediaStyle-уведомление: ${status['transportNotification']}\n\n'
+                              'Если всё включено, проверь на Samsung настройки экрана блокировки → Виджеты → Музыка и ограничения батареи приложения.',
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () async {
+                      await AndroidWidget.notificationSettings();
+                    },
+                    child: const Text('Настройки уведомлений'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: const Text('Закрыть'),
+                  ),
+                ],
+              ),
+            );
+          } catch (error) {
+            c.report(error);
+          }
+        },
+      ),
+      const Text('Олений Music · Flutter ${AppUpdates.currentVersion}'),
       const SizedBox(height: 6),
       const Text('Android · iOS · macOS · Windows'),
       const SizedBox(height: 24),
