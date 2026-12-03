@@ -12,6 +12,7 @@ import 'package:oleniy_music/services/playback.dart';
 import 'package:oleniy_music/services/recommendations.dart';
 import 'package:oleniy_music/models.dart';
 import 'package:oleniy_music/widgets/mobile_player.dart';
+import 'package:oleniy_music/widgets/player_navigation.dart';
 
 class FixtureWave extends Recommendations {
   @override
@@ -58,7 +59,14 @@ void main() {
             .firstWhere((d) => d.inMilliseconds > 100)
             .timeout(const Duration(seconds: 20));
         // The mini-player is independent of lazy Home slivers.
-        await tester.tap(find.byType(PlayerBar).last);
+        final miniPlayer = find.byType(MiniPlayerBar);
+        expect(miniPlayer, findsOneWidget);
+        await tester.tap(
+          find.descendant(
+            of: miniPlayer,
+            matching: find.text(demos.first.title),
+          ),
+        );
         await tester.pump(const Duration(milliseconds: 700));
         if (Platform.isAndroid || Platform.isMacOS) {
           expect(find.byType(MobilePlayer), findsOneWidget);

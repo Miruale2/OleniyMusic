@@ -24,6 +24,9 @@ android/local.properties
 .DS_Store
 *.log
 *.encrypting
+*.p12
+*.mobileprovision
+*.provisionprofile
 
 # Preserve exclusions from the existing GitHub repository.
 # Gradle files

@@ -1,5 +1,32 @@
 # Android APK → GitHub Releases
 
+## macOS и iPhone
+
+`.github/workflows/apple-release.yml` собирает обе платформы на macOS runner
+после push в `penis` и через `workflow_dispatch`. Текущая версия добавляется
+к существующему `android-vX.Y.Z`; Android APK не заменяется. Опубликованные
+Apple assets неизменяемы: для изменения нужно поднять версию. В каждом
+Apple JSON указан фактический source commit (он может быть новее Android
+тега при добавлении платформ к уже существующей версии).
+
+- macOS: `.zip` с `.app` и `.dmg` с Applications shortcut. Подпись ad-hoc,
+  без Developer ID и notarization. Gatekeeper может потребовать разрешения
+  через «Конфиденциальность и безопасность → Всё равно открыть».
+- iPhone: `ios-unsigned.ipa` с **device arm64** Payload. Это не симулятор и
+  не TestFlight. Перед установкой нужна подпись, например через AltStore
+  или Sideloadly со своим Apple ID. Для обычного подписанного распространения
+  нужны Apple Developer certificate/provisioning profile; их пока нет в Secrets.
+
+Архивы создаются через `ditto`, сохраняя executable bits и framework symlinks.
+Проверяются Info.plist identifier/version, настоящий executable, platform,
+macOS codesign, IPA Payload, SHA256 и digest загруженного asset. Файлы ключей
+Apple (`.p12`, `.mobileprovision`) исключены из git.
+
+Перед упаковкой macOS проходят native integration tests воспроизведения,
+очереди и библиотеки. IPA проверяется сборкой/структурой; физический iPhone
+и его установка этим не проверяются. Исторические Apple версии не выдумываются
+из APK — Apple assets собираются из указанного реального git revision.
+
 Рабочая ветка: **`penis`**. `.github/workflows/android-release.yml` запускается:
 
 - при push изменений приложения/сборки в `penis`;

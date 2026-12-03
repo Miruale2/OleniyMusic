@@ -78,7 +78,7 @@ jobs:
             if [[ -s "$RUNNER_TEMP/stable-tags" ]]; then
               previous=$(head -n 1 "$RUNNER_TEMP/stable-tags")
               mkdir -p "$RUNNER_TEMP/previous-release"
-              gh release download "$previous" --pattern '*.json' \
+              gh release download "$previous" --pattern "Oleniy-Music-${previous#android-v}.json" \
                 --dir "$RUNNER_TEMP/previous-release"
               mapfile -t manifests < <(find "$RUNNER_TEMP/previous-release" -maxdepth 1 -name '*.json')
               test "${#manifests[@]}" -eq 1
