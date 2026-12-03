@@ -48,6 +48,167 @@ http.Response utfResponse(
 
 void main() {
   test(
+    'search audio is probed once, concurrent resolves and replays reuse it',
+    () async {
+      final requests = <String>[];
+      final p = PublicCatalog(
+        client: MockClient((request) async {
+          requests.add(request.url.path);
+          if (request.url.path == '/') return utfResponse('', 200);
+          if (request.url.path == '/search') {
+            return utfResponse(item('/fast.mp3', id: '123'), 200);
+          }
+          if (request.url.path == '/fast.mp3') {
+            return http.Response.bytes(
+              [0x49, 0x44, 0x33],
+              206,
+              headers: {'content-type': 'audio/mpeg'},
+            );
+          }
+          throw StateError('Unexpected request: ${request.url}');
+        }),
+      );
+      final result = await p.search(query: 'song');
+      final sources = await Future.wait([
+        p.resolve(result.tracks.single),
+        p.resolve(result.tracks.single),
+      ]);
+      expect(sources.first.path, '/fast.mp3');
+      expect(sources.last, sources.first);
+      expect(await p.resolve(result.tracks.single), sources.first);
+      expect(requests, ['/', '/search', '/fast.mp3']);
+      await p.search(query: 'song');
+      expect(requests, ['/', '/search', '/fast.mp3']);
+      p.refreshSearch();
+      await p.search(query: 'song');
+      expect(requests, ['/', '/search', '/fast.mp3', '/search']);
+      p.dispose();
+    },
+  );
+
+  test('homepage outage does not prevent a healthy search endpoint', () async {
+    final p = PublicCatalog(
+      client: MockClient((request) async {
+        if (request.url.path == '/') return utfResponse('', 503);
+        return utfResponse(fixture('search'), 200);
+      }),
+    );
+    expect((await p.search(query: 'ENZRO')).tracks, isNotEmpty);
+    p.dispose();
+  });
+
+  test(
+    'pagination keeps the successful normalized query instead of the empty exact query',
+    () async {
+      final requests = <Uri>[];
+      final p = PublicCatalog(
+        client: MockClient((request) async {
+          requests.add(request.url);
+          if (request.url.path == '/') return utfResponse('', 200);
+          return utfResponse(
+            request.url.queryParameters['q'] == 'enzro'
+                ? fixture('search').replaceAll('q=ENZRO', 'q=enzro')
+                : '<html/>',
+            200,
+          );
+        }),
+      );
+      final first = await p.search(query: 'ENZRO!');
+      expect(first.nextOffset, 48);
+      await p.search(query: 'ENZRO!', offset: first.nextOffset!);
+      expect(requests.last.path, '/search/start/48');
+      expect(requests.last.queryParameters['q'], 'enzro');
+      p.dispose();
+    },
+  );
+
+  test(
+    'punctuation and ё fallback is used only when the exact search is empty',
+    () async {
+      final queries = <String>[];
+      final p = PublicCatalog(
+        client: MockClient((request) async {
+          if (request.url.path == '/') return utfResponse('', 200);
+          final q = request.url.queryParameters['q']!;
+          queries.add(q);
+          return utfResponse(
+            q == 'елка трек' ? fixture('search') : '<html/>',
+            200,
+          );
+        }),
+      );
+      expect((await p.search(query: 'Ёлка — трек!')).tracks, isNotEmpty);
+      expect(queries, ['Ёлка — трек!', 'елка трек']);
+      p.dispose();
+    },
+  );
+
+  test(
+    'empty search is not cached and a retry can find newly available music',
+    () async {
+      var attempts = 0;
+      final p = PublicCatalog(
+        client: MockClient((request) async {
+          if (request.url.path == '/') return utfResponse('', 200);
+          return utfResponse(
+            ++attempts == 1 ? '<html/>' : fixture('search'),
+            200,
+          );
+        }),
+      );
+      expect((await p.search(query: 'artist')).tracks, isEmpty);
+      expect((await p.search(query: 'artist')).tracks, isNotEmpty);
+      expect(attempts, 2);
+      p.dispose();
+    },
+  );
+
+  test(
+    'expired listing audio is refreshed from detail after a forbidden response',
+    () async {
+      final requests = <String>[];
+      final p = PublicCatalog(
+        client: MockClient((request) async {
+          requests.add(request.url.path);
+          if (request.url.path == '/') return utfResponse('', 200);
+          if (request.url.path == '/search') {
+            return utfResponse(item('/old.mp3'), 200);
+          }
+          if (request.url.path == '/old.mp3') return utfResponse('', 403);
+          if (request.url.path == '/song/123') {
+            return utfResponse(item('/fresh.mp3'), 200);
+          }
+          return http.Response.bytes(
+            [0x49, 0x44, 0x33],
+            206,
+            headers: {'content-type': 'audio/mpeg'},
+          );
+        }),
+      );
+      final page = await p.search(query: 'artist');
+      expect((await p.resolve(page.tracks.single)).path, '/fresh.mp3');
+      expect(requests, ['/', '/search', '/old.mp3', '/song/123', '/fresh.mp3']);
+      p.dispose();
+    },
+  );
+  test('a temporary search HTTP 503 gets one bounded retry', () async {
+    var requests = 0;
+    final p = PublicCatalog(
+      retryDelay: Duration.zero,
+      client: MockClient((request) async {
+        if (request.url.path == '/') return utfResponse('', 200);
+        return utfResponse(
+          ++requests == 1 ? '' : fixture('search'),
+          requests == 1 ? 503 : 200,
+        );
+      }),
+    );
+    expect((await p.search(query: 'artist')).tracks, isNotEmpty);
+    expect(requests, 2);
+    p.dispose();
+  });
+
+  test(
     'artist cards from recorded live layout preserve order and artwork',
     () async {
       final p = catalog(

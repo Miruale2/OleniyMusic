@@ -58,13 +58,18 @@ class PublicCatalog {
   final Duration readTimeout;
   final Duration retryDelay;
   final Map<String, _SiteCookie> _cookies = {};
+  final Map<String, ({Uri uri, DateTime expires})> _resolved = {};
+  final Map<String, ({Uri uri, DateTime expires})> _candidates = {};
+  final Map<String, Future<Uri>> _resolving = {};
+  final Map<String, ({CatalogPage page, DateTime expires})> _searchCache = {};
+  final Map<String, String> _searchAliases = {};
   Future<void>? _initializing;
   bool _disposed = false;
 
   PublicCatalog({
     http.Client? client,
-    this.connectTimeout = const Duration(seconds: 12),
-    this.readTimeout = const Duration(seconds: 25),
+    this.connectTimeout = const Duration(seconds: 6),
+    this.readTimeout = const Duration(seconds: 10),
     this.retryDelay = const Duration(milliseconds: 300),
   }) : _client = client ?? http.Client(),
        _ownsClient = client == null;
@@ -78,6 +83,11 @@ class PublicCatalog {
     'Referer': '$origin/',
   };
 
+  void refreshSearch() {
+    _searchCache.clear();
+    _searchAliases.clear();
+  }
+
   Future<CatalogPage> search({String query = '', int offset = 0}) async {
     _checkOpen();
     if (offset < 0 || offset > 1000000) {
@@ -86,24 +96,83 @@ class PublicCatalog {
     // Dart core has no Unicode NFKC normalizer; retain Unicode search terms.
     query = query.replaceAll(RegExp(r'[\s\u00a0]+'), ' ').trim();
     query = _truncate(query, 200);
+    final key = '$query/$offset';
+    final cached = _searchCache[key];
+    if (cached != null && cached.expires.isAfter(DateTime.now())) {
+      return cached.page;
+    }
     final path =
         (query.isEmpty ? '/songs/top-today' : '/search') +
         (offset > 0 ? '/start/$offset' : '');
-    final uri = Uri.parse(
-      '$origin$path',
-    ).replace(queryParameters: query.isEmpty ? null : {'q': query});
-    await _initialize();
-    final page = _parse(await _html(uri), uri, offset: offset);
+    final effectiveQuery = offset > 0
+        ? (_searchAliases[query] ?? query)
+        : query;
+    final uri = Uri.parse('$origin$path').replace(
+      queryParameters: effectiveQuery.isEmpty ? null : {'q': effectiveQuery},
+    );
+    if (offset == 0) _searchAliases.remove(query);
+    // The home page can fail while /search works (VPN/CDN routing). Do not
+    // permanently gate search on an unrelated home page initialization.
+    try {
+      await _initialize();
+    } on CatalogException catch (error) {
+      final status = error.statusCode ?? 0;
+      final recoverable =
+          status == 403 ||
+          status == 429 ||
+          status >= 500 ||
+          error.message == 'Не удалось подключиться к Hitmox' ||
+          error.message == 'Hitmox не ответил вовремя. Повторите запрос';
+      if (!recoverable) rethrow;
+      _checkOpen();
+    }
+    var page = _parse(await _html(uri), uri, offset: offset);
+    if (page.tracks.isEmpty &&
+        page.artists.isEmpty &&
+        query.isNotEmpty &&
+        offset == 0) {
+      final simplified = query
+          .toLowerCase()
+          .replaceAll('ё', 'е')
+          .replaceAll(RegExp(r'[^\p{L}\p{N}\s]+', unicode: true), ' ')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      if (simplified.isNotEmpty && simplified != query.toLowerCase()) {
+        final alternative = Uri.parse(
+          '$origin/search',
+        ).replace(queryParameters: {'q': simplified});
+        page = _parse(await _html(alternative), alternative);
+        if (page.tracks.isNotEmpty || page.artists.isNotEmpty) {
+          _searchAliases[query] = simplified;
+          while (_searchAliases.length > 40) {
+            _searchAliases.remove(_searchAliases.keys.first);
+          }
+        }
+      }
+    }
+    _rememberAudio(page.audio);
     if (page.tracks.isEmpty && query.isEmpty) {
       throw const CatalogException(
         'Не удалось прочитать треки Hitmox: возможно, сайт изменил разметку',
       );
     }
-    return CatalogPage(
+    final result = CatalogPage(
       tracks: page.tracks,
       artists: page.artists,
       nextOffset: page.nextOffset,
     );
+    // Only cache real results. A temporary empty response must be retryable.
+    if (result.tracks.isNotEmpty || result.artists.isNotEmpty) {
+      _searchCache.remove(key);
+      _searchCache[key] = (
+        page: result,
+        expires: DateTime.now().add(const Duration(seconds: 45)),
+      );
+      while (_searchCache.length > 40) {
+        _searchCache.remove(_searchCache.keys.first);
+      }
+    }
+    return result;
   }
 
   /// Uses the artist listing's native HTML order and its published pagination.
@@ -155,6 +224,7 @@ class PublicCatalog {
       offset: offset,
       listingArtist: artist,
     );
+    _rememberAudio(parsed.audio);
     return CatalogPage(
       tracks: parsed.tracks,
       artists: [artist],
@@ -162,7 +232,66 @@ class PublicCatalog {
     );
   }
 
-  Future<Uri> resolve(Track track) async {
+  void _rememberAudio(Map<String, Uri> audio) {
+    for (final entry in audio.entries) {
+      _candidates.remove(entry.key);
+      _candidates[entry.key] = (
+        uri: entry.value,
+        expires: DateTime.now().add(const Duration(minutes: 5)),
+      );
+    }
+    while (_candidates.length > 300) {
+      _candidates.remove(_candidates.keys.first);
+    }
+  }
+
+  Future<Uri> resolve(Track track) {
+    _checkOpen();
+    // Validation remains in the uncached path, including the complete virtual URL.
+    if (track.kind != 'hitmox' ||
+        !RegExp(
+          '^${RegExp.escape(virtualOrigin)}/track/[0-9]{1,20}\$',
+        ).hasMatch(track.source)) {
+      return Future.error(
+        const CatalogException('Неверный источник трека Hitmox'),
+      );
+    }
+    final cached = _resolved[track.source];
+    if (cached != null && cached.expires.isAfter(DateTime.now())) {
+      return Future.value(cached.uri);
+    }
+    final pending = _resolving[track.source];
+    if (pending != null) return pending;
+    late final Future<Uri> operation;
+    operation = _resolveUncached(track)
+        .then((uri) {
+          if (!_disposed) {
+            _resolved.remove(track.source);
+            _resolved[track.source] = (
+              uri: uri,
+              expires: DateTime.now().add(const Duration(minutes: 3)),
+            );
+            while (_resolved.length > 100) {
+              _resolved.remove(_resolved.keys.first);
+            }
+          }
+          return uri;
+        })
+        .whenComplete(() {
+          if (identical(_resolving[track.source], operation)) {
+            _resolving.remove(track.source);
+          }
+        });
+    _resolving[track.source] = operation;
+    return operation;
+  }
+
+  void invalidate(Track track) {
+    _resolved.remove(track.source);
+    _candidates.remove(Uri.tryParse(track.source)?.pathSegments.lastOrNull);
+  }
+
+  Future<Uri> _resolveUncached(Track track) async {
     _checkOpen();
     final source = _https(track.source);
     final id = source?.path.startsWith('/track/') == true
@@ -175,10 +304,17 @@ class PublicCatalog {
         track.source != '$virtualOrigin/track/$id') {
       throw const CatalogException('Неверный источник трека Hitmox');
     }
-    await _initialize();
     final detail = Uri.parse('$origin/song/$id');
-    final page = _parse(await _html(detail), detail);
-    var uri = page.audio[id];
+    final candidate = _candidates[id];
+    Uri? uri = candidate != null && candidate.expires.isAfter(DateTime.now())
+        ? candidate.uri
+        : null;
+    if (uri == null) {
+      await _initialize();
+      final page = _parse(await _html(detail), detail);
+      _rememberAudio(page.audio);
+      uri = page.audio[id];
+    }
     if (uri == null) throw const CatalogException('Трек не найден на Hitmox');
     for (var attempt = 0; attempt < 6; attempt++) {
       if (!_safeMedia(uri!)) {
@@ -196,6 +332,10 @@ class PublicCatalog {
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         await _discard(response);
+        if (candidate != null) {
+          _candidates.remove(id);
+          return _resolveUncached(track);
+        }
         throw CatalogException(
           'Аудиосервер Hitmox вернул HTTP ${response.statusCode}',
           statusCode: response.statusCode,
@@ -204,12 +344,20 @@ class PublicCatalog {
       final type = response.headers['content-type']?.split(';').first ?? '';
       if (!type.startsWith('audio/')) {
         await _discard(response);
+        if (candidate != null) {
+          _candidates.remove(id);
+          return _resolveUncached(track);
+        }
         throw const CatalogException('Ссылка Hitmox вернула не аудио');
       }
       final sample = await _body(response, limit: 3, prefixOnly: true);
       if (sample.length < 3 ||
           !((sample[0] == 0x49 && sample[1] == 0x44 && sample[2] == 0x33) ||
               (sample[0] == 0xff && (sample[1] & 0xe0) == 0xe0))) {
+        if (candidate != null) {
+          _candidates.remove(id);
+          return _resolveUncached(track);
+        }
         throw const CatalogException('Получен некорректный MP3');
       }
       return uri;
@@ -221,6 +369,10 @@ class PublicCatalog {
     if (_disposed) return;
     _disposed = true;
     _cookies.clear();
+    _resolved.clear();
+    _candidates.clear();
+    _searchCache.clear();
+    _searchAliases.clear();
     if (_ownsClient) _client.close();
   }
 
@@ -258,6 +410,10 @@ class PublicCatalog {
       final status = response.statusCode;
       if (status < 200 || status >= 300) {
         await _discard(response);
+        if (attempt == 0 && const {408, 500, 502, 503, 504}.contains(status)) {
+          await Future<void>.delayed(retryDelay);
+          continue;
+        }
         throw CatalogException(
           status == 403 || status == 429
               ? 'Hitmox ограничил доступ (HTTP $status). Попробуйте позже.'

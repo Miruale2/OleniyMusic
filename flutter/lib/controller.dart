@@ -61,6 +61,8 @@ class MusicController extends ChangeNotifier {
   int _waveExploration = 0;
   int _lastSkippedRevision = -1;
   Future<void>? _advanceOperation;
+  Track? pendingTrack;
+  Timer? _playSaveTimer;
   int _advanceRevision = -1;
   int _advanceWaveRevision = -1;
   int _lastFailureRevision = -1;
@@ -340,6 +342,8 @@ class MusicController extends ChangeNotifier {
     playback.onNext = next;
     playback.onCompleted = completed;
     playback.onStop = () {
+      ++_playRevision;
+      pendingTrack = null;
       stopWave();
       current = null;
       queue.clear();
@@ -679,10 +683,14 @@ class MusicController extends ChangeNotifier {
     }
     notifyListeners();
     try {
-      final page = await catalog.search(
-        query: catalogQuery,
-        offset: more ? catalogNextOffset! : 0,
-      );
+      final page = await catalog
+          .search(query: catalogQuery, offset: more ? catalogNextOffset! : 0)
+          .timeout(
+            const Duration(seconds: 12),
+            onTimeout: () => throw const CatalogException(
+              'Поиск Hitmox не ответил вовремя. Повторите запрос.',
+            ),
+          );
       if (revision != _catalogRevision) return;
       final unique = {
         for (final t in [...catalogTracks, ...page.tracks]) t.id: t,
@@ -957,8 +965,20 @@ class MusicController extends ChangeNotifier {
       if (latest.scope != 'device' && latest.scope != session?.scope) {
         throw StateError('Войдите в аккаунт владельца трека');
       }
+      pendingTrack = latest;
+      if (!keepWave || !waveActive) {
+        queue
+          ..clear()
+          ..addAll(queueSnapshot);
+      }
+      notifyListeners();
       if (latest.kind == 'discovery') {
-        latest = await resolveDiscovery(latest);
+        latest = await resolveDiscovery(latest).timeout(
+          const Duration(seconds: 10),
+          onTimeout: () => throw const CatalogException(
+            'Поиск полной записи не ответил вовремя. Повторите запрос.',
+          ),
+        );
         if (revision != _playRevision || _closed || _accountChanging) {
           return false;
         }
@@ -983,7 +1003,16 @@ class MusicController extends ChangeNotifier {
         }
         source = file.path;
       } else if (latest.kind == 'hitmox') {
-        source = (await catalog.resolve(latest)).toString();
+        source =
+            (await catalog
+                    .resolve(latest)
+                    .timeout(
+                      const Duration(seconds: 10),
+                      onTimeout: () => throw const CatalogException(
+                        'Трек не ответил вовремя. Выберите другой или повторите.',
+                      ),
+                    ))
+                .toString();
         headers = catalog.mediaHeaders;
       } else if (latest.kind == 'server') {
         if (session?.scope != latest.scope) {
@@ -1008,13 +1037,16 @@ class MusicController extends ChangeNotifier {
       } else {
         queue.add(latest);
       }
+      pendingTrack = latest;
       current = latest;
+      notifyListeners();
       await playback.open(latest, source, headers: headers);
-      playback.publishQueue(List<Track>.of(queue));
-      unawaited(_updatePlaybackArtwork(latest, revision));
       if (revision != _playRevision || _closed || _accountChanging) {
         return false;
       }
+      pendingTrack = null;
+      playback.publishQueue(List<Track>.of(queue));
+      unawaited(_updatePlaybackArtwork(latest, revision));
       if (waveActive &&
           queue.length - queue.indexWhere((t) => t.id == latest.id) < 5) {
         unawaited(refillWave());
@@ -1024,20 +1056,37 @@ class MusicController extends ChangeNotifier {
         ..add(latest.id);
       if (history.length > 200) history.removeAt(0);
       if (!_tracksById.containsKey(latest.id)) _upsert(latest);
-      try {
-        await save();
-      } catch (e) {
-        report(e);
-      }
+      // Disk writes must not hold the transport button while the audio is ready.
+      // Coalesce bursts; normal lifecycle/close still flushes the full snapshot.
+      _playSaveTimer?.cancel();
+      _playSaveTimer = Timer(const Duration(milliseconds: 400), () {
+        _playSaveTimer = null;
+        if (!_closed) unawaited(save().catchError(report));
+      });
       notifyListeners();
+      _prefetchNext(latest);
       return true;
     } catch (e) {
       if (revision == _playRevision) {
+        pendingTrack = null;
         playbackError = e.toString();
         report(e);
       }
       return false;
     }
+  }
+
+  void _prefetchNext(Track track) {
+    final index = queue.indexWhere((value) => value.id == track.id);
+    if (index < 0 || index + 1 >= queue.length) return;
+    final candidate = queue[index + 1];
+    if (candidate.kind != 'hitmox' || candidate.localPath != null) return;
+    unawaited(
+      catalog
+          .resolve(candidate)
+          .timeout(const Duration(seconds: 8))
+          .then<void>((_) {}, onError: (Object _) {}),
+    );
   }
 
   Future<void> _updatePlaybackArtwork(Track track, int revision) async {
@@ -1067,6 +1116,8 @@ class MusicController extends ChangeNotifier {
   }
 
   void _playbackFailed(Object error) {
+    final track = current;
+    if (track?.kind == 'hitmox') catalog.invalidate(track!);
     report(error);
     if (_closed ||
         !waveActive ||
@@ -1085,7 +1136,8 @@ class MusicController extends ChangeNotifier {
 
   Future<void> _requestAdvance({required bool manual}) {
     final existing = _advanceOperation;
-    if (existing != null &&
+    if (!manual &&
+        existing != null &&
         _advanceRevision == _playRevision &&
         _advanceWaveRevision == _waveRevision) {
       return existing;
@@ -1122,6 +1174,7 @@ class MusicController extends ChangeNotifier {
   Future<void> _advance({required bool manual}) async {
     if (queue.isEmpty || current == null || _closed) return;
     final waveRevision = _waveRevision;
+    final started = Stopwatch()..start();
     var expectedPlayRevision = _playRevision;
     if (!manual &&
         repeat == RepeatMode.one &&
@@ -1131,12 +1184,19 @@ class MusicController extends ChangeNotifier {
       return;
     }
     for (var refillPass = 0; refillPass < 2; refillPass++) {
-      final index = queue.indexWhere((t) => t.id == current!.id);
+      final index = queue.indexWhere(
+        (t) => t.id == (pendingTrack ?? current)!.id,
+      );
       var nextIndex = index;
       final step = shuffle && queue.length > 1
           ? 1 + Random().nextInt(queue.length - 1)
           : 1;
       for (var attempt = 0; attempt < queue.length; attempt++) {
+        // A failing provider must not serially try a 600-song library behind a
+        // single transport press. Another manual press always supersedes this.
+        if ((manual && attempt >= 3) ||
+            started.elapsed > const Duration(seconds: 12))
+          return;
         nextIndex += attempt == 0 ? step : 1;
         if (nextIndex >= queue.length) {
           if (!waveActive && (repeat == RepeatMode.all || shuffle)) {
@@ -1206,11 +1266,14 @@ class MusicController extends ChangeNotifier {
 
   Future<void> previous() async {
     if (queue.isEmpty || current == null) return;
-    if (playback.player.state.position > const Duration(seconds: 3)) {
+    if (pendingTrack == null &&
+        playback.player.state.position > const Duration(seconds: 3)) {
       await playback.seek(Duration.zero);
       return;
     }
-    final index = queue.indexWhere((t) => t.id == current!.id);
+    final index = queue.indexWhere(
+      (t) => t.id == (pendingTrack ?? current)!.id,
+    );
     await play(
       queue[(index - 1 + queue.length) % queue.length],
       List<Track>.from(queue),
@@ -1505,6 +1568,7 @@ class MusicController extends ChangeNotifier {
     _waveRevision++;
     _waveRetry?.cancel();
     _metadataSaveTimer?.cancel();
+    _playSaveTimer?.cancel();
     torrents.dispose();
     await peerSharing.close();
     _timer?.cancel();

@@ -12,6 +12,7 @@ import 'models.dart';
 import 'widgets/artwork.dart';
 import 'widgets/discovery_page.dart';
 import 'widgets/player_navigation.dart';
+import 'widgets/transient_error_notice.dart';
 import 'services/android_widget.dart';
 import 'services/app_updates.dart';
 import 'services/peer_sharing.dart';
@@ -166,11 +167,14 @@ class _OleniyAppState extends State<OleniyApp> {
                 ),
               ),
             Expanded(
-              child: PersistentPlayerHost(
+              child: TransientErrorNotice(
                 controller: controller,
-                navigator: navigator,
-                observer: playerNavigation,
-                child: child ?? const SizedBox.shrink(),
+                child: PersistentPlayerHost(
+                  controller: controller,
+                  navigator: navigator,
+                  observer: playerNavigation,
+                  child: child ?? const SizedBox.shrink(),
+                ),
               ),
             ),
           ],
@@ -268,19 +272,6 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
   void onController() {
     if (!mounted) return;
     setState(() {});
-    if (c.error == null) return;
-    final message = c.error!;
-    c.clearError();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(message),
-            duration: const Duration(seconds: 6),
-          ),
-        );
-      }
-    });
   }
 
   @override
@@ -302,6 +293,7 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
   }
 
   void navigate(int value) {
+    debounce?.cancel();
     setState(() {
       page = value;
       filter = '';
@@ -608,7 +600,10 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
                             ),
                             onChanged: setFilter,
                             onSubmitted: page == 1
-                                ? (q) => c.searchCatalog(q)
+                                ? (q) {
+                                    debounce?.cancel();
+                                    unawaited(c.searchCatalog(q));
+                                  }
                                 : null,
                           ),
                         ),
@@ -693,7 +688,10 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
                     tooltip: 'Обновить',
                     onPressed: c.catalogBusy
                         ? null
-                        : () => c.searchCatalog(filter),
+                        : () {
+                            c.catalog.refreshSearch();
+                            unawaited(c.searchCatalog(filter));
+                          },
                     icon: const Icon(Icons.refresh),
                   ),
                 ],
@@ -1487,8 +1485,9 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
             'P2P-ссылка на трек',
             label: 'Вставьте ссылку отправителя',
           );
-          if (link != null && link.trim().isNotEmpty)
+          if (link != null && link.trim().isNotEmpty) {
             await c.receivePeerTrack(link);
+          }
         },
       ),
       if (c.peerSharing.invitation != null)
@@ -1782,8 +1781,9 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
     try {
       final addresses = await PeerSharing.addresses();
       if (!mounted) return;
-      if (addresses.isEmpty)
+      if (addresses.isEmpty) {
         throw StateError('Подключитесь к Wi-Fi или локальной сети');
+      }
       var address = addresses.first;
       if (addresses.length > 1) {
         final selected = await showDialog<String>(

@@ -78,6 +78,8 @@ class _Playback implements Playback {
 }
 
 class _Controller extends ChangeNotifier implements MusicController {
+  @override
+  Track? get pendingTrack => null;
   int nextCalls = 0;
   int previousCalls = 0;
   @override

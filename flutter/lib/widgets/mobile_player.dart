@@ -48,7 +48,7 @@ class MobilePlayer extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
     builder: (context, _) {
-      final current = controller.current;
+      final current = controller.pendingTrack ?? controller.current;
       if (current == null) {
         return const SafeArea(
           child: Center(child: Text('Выберите трек для воспроизведения')),

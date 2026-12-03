@@ -90,6 +90,8 @@ class _Playback implements Playback {
 
 class _Controller extends ChangeNotifier implements MusicController {
   @override
+  Track? get pendingTrack => null;
+  @override
   final _Playback playback = _Playback();
   @override
   Track? current = _track;

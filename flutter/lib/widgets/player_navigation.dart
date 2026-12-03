@@ -104,7 +104,7 @@ class MiniPlayerBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = controller;
-    final current = c.current;
+    final current = c.pendingTrack ?? c.current;
     if (current == null) return const SizedBox.shrink();
     return Material(
       color: Theme.of(context).colorScheme.surfaceContainerHigh,
