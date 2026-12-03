@@ -1,0 +1,76 @@
+# Android APK → GitHub Releases
+
+Рабочая ветка: **`penis`**. `.github/workflows/android-release.yml` запускается:
+
+- при push изменений приложения/сборки в `penis`;
+- при push тега `android-vX.Y.Z`;
+- вручную через Actions (`workflow_dispatch`; GitHub показывает кнопку,
+  когда workflow присутствует также в default branch).
+
+Релиз создаётся **только для новой версии**. Опубликованные APK не
+пересобираются и не заменяются при повторном push. Для новой версии измените:
+
+1. `flutter/pubspec.yaml`: например, `version: 1.3.5+17`.
+2. `AppUpdates.currentVersion` в `flutter/lib/services/app_updates.dart`.
+3. Увеличивайте и версию, и `versionCode`. Не переиспользуйте старый tag.
+
+Pipeline: проверка версии/тега → постоянный signing key → Flutter
+analyze/test → release build → Android media-service regressions → проверка
+версии/подписи/иконок **финального APK** → artifact → draft Release →
+загрузка APK, SHA256 и JSON metadata → публикация.
+
+Публикация получает `contents: write` только в отдельной job. Для неё
+достаточно стандартного `GITHUB_TOKEN`, персональный PAT в workflow не нужен.
+Ключ подписи не передаётся в job публикации; после сборки удаляется.
+
+## Один раз: сохранить текущую подпись в GitHub Secrets
+
+SSH-авторизация позволяет push, но **не** настройку Secrets или загрузку
+Release через API. Нужен GitHub CLI, авторизованный владельцем репозитория:
+
+```sh
+gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web
+bash scripts/configure-release-signing.sh --legacy-local-key
+```
+
+Скрипт читает **существующий** локальный `debug.keystore`, проверяет
+сертификат уже выданных APK и отправляет непосредственно в GitHub:
+
+- secret `ANDROID_KEYSTORE_BASE64`;
+- secret `ANDROID_STORE_PASSWORD`;
+- secret `ANDROID_KEY_ALIAS`;
+- secret `ANDROID_KEY_PASSWORD`;
+- variable `ANDROID_CERT_SHA256`.
+
+Ни ключ, ни пароли не записываются в репозиторий или workflow logs.
+Если `gh` не в PATH, задайте `GH_BIN`. Если keystore в другом месте,
+задайте `OLENIY_KEYSTORE`. Нужен JDK (`keytool`) в PATH.
+
+Исторические 1.3.2–1.3.4 подписаны одним локальным **debug** сертификатом:
+`64e6dd07529381caa08d5ac29034a012f635a1e52b0287964bd064c828fdda33`.
+Он сохраняется только для совместимости с уже установленным приложением,
+это не production distribution key. Новый случайный CI debug key не подходит:
+Android не примет его APK поверх текущего. Для настоящего нового production
+ключа потребуется отдельная стратегия миграции подписи/переустановка.
+Не коммитьте keystore/base64 ключа и не публикуйте их как artifacts.
+
+Пока Secrets не настроены, сборка новой версии намеренно останавливается с
+понятной ошибкой, а не выдаёт APK с несовместимой подписью.
+
+## Архивные версии
+
+`scripts/publish-android-archives.py` загружает уже существующие APK без
+пересборки. Сначала проверяет ZIP/размер/SHA256, затем создаёт draft, загружает
+APK + `.sha256` + JSON metadata, проверяет размеры assets и публикует.
+Архивные версии помечаются `latest=false`; актуальная версия — `latest`.
+Уже опубликованные релизы сохраняются, не заменяются.
+
+В 1.3.2/1.3.3 **есть известная release-ошибка системного плеера**. Эти APK
+предназначены для диагностики/отката, не рекомендуются вместо 1.3.4.
+Точные отдельные git-снимки их незакоммиченных промежуточных исходников не
+сохранились; это явно указано в описаниях и JSON архивных релизов.
+
+Android штатно запрещает понижение versionCode при установке поверх новой
+версии. Наличие старого APK в Releases не означает безопасный downgrade
+без подготовки данных. `git revert` откатывает **исходники**, не уже
+установленное приложение.

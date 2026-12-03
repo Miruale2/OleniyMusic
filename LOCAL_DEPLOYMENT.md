@@ -100,7 +100,8 @@ SHA-1 кусков и infohash. До 32 соединений, таймауты, 
 не считаются опубликованным обновлением.
 
 Workflow `.github/workflows/android-release.yml` проверяет код, собирает
-подписанный APK и SHA256 и публикует Release на теге `android-vX.Y.Z`.
+подписанный APK и SHA256 и публикует новую версию после push в `penis`
+или на теге `android-vX.Y.Z`. Повторный push не заменяет опубликованный APK.
 Нужны GitHub Actions secrets:
 
 - `ANDROID_KEYSTORE_BASE64`
@@ -108,7 +109,9 @@ Workflow `.github/workflows/android-release.yml` проверяет код, со
 - `ANDROID_KEY_ALIAS`
 - `ANDROID_KEY_PASSWORD`
 
-Они здесь **не настроены**, релиз/тег не создавался. Используйте один
+Также нужна variable `ANDROID_CERT_SHA256` для проверки подписи готового APK.
+Настройка Secrets: `RELEASING.md` и `scripts/configure-release-signing.sh`.
+Используйте один
 долгоживущий ключ и возрастающий versionCode; иной сертификат Android не
 примет обновлением поверх установленной сборки. Нельзя хранить ключ/пароли
 в репозитории. Обычная локальная debug APK подписана локальным debug key.
