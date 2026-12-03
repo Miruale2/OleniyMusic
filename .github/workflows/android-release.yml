@@ -93,6 +93,7 @@ jobs:
     timeout-minutes: 50
     env:
       JAVA_TOOL_OPTIONS: -Djdk.tls.client.protocols=TLSv1.2
+      ANDROID_BUILD_TOOLS_VERSION: '36.0.0'
       OLENIY_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
       OLENIY_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       OLENIY_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -128,6 +129,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Verify restored signing certificate before building
+        run: |
+          set -euo pipefail
+          actual=$(keytool -exportcert -keystore "$OLENIY_KEYSTORE" \
+            -alias "$OLENIY_KEY_ALIAS" -storepass:env OLENIY_STORE_PASSWORD \
+            | sha256sum | cut -d' ' -f1)
+          [[ "$actual" == "$ANDROID_CERT_SHA256" ]] || {
+            echo "::error::Restored keystore certificate does not match ANDROID_CERT_SHA256"
+            exit 1
+          }
       - uses: android-actions/setup-android@v3
         with:
           # The action's default includes the removed legacy SDK "tools".
@@ -149,13 +160,24 @@ jobs:
       - name: Build signed release APK
         working-directory: flutter
         run: flutter build apk --release
+      - name: Finalize APK signature with the persisted key
+        run: |
+          set -euo pipefail
+          signer="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/apksigner"
+          # Gradle/runner defaults must never choose the distributable signer.
+          # Passwords are passed by environment references, not CLI values.
+          "$signer" sign --ks "$OLENIY_KEYSTORE" --ks-key-alias "$OLENIY_KEY_ALIAS" \
+            --ks-pass env:OLENIY_STORE_PASSWORD --key-pass env:OLENIY_KEY_PASSWORD \
+            --out "$RUNNER_TEMP/oleniy-release-signed.apk" \
+            flutter/build/app/outputs/flutter-apk/app-release.apk
+          "$signer" verify --verbose --print-certs "$RUNNER_TEMP/oleniy-release-signed.apk"
       - name: Android media service regressions
         working-directory: flutter/android
         run: ./gradlew --no-daemon :audio_service:testDebugUnitTest
       - name: Verify and package final APK
         run: |
           python3 scripts/android-release.py package \
-            --apk flutter/build/app/outputs/flutter-apk/app-release.apk \
+            --apk "$RUNNER_TEMP/oleniy-release-signed.apk" \
             --output release \
             --certificate "$ANDROID_CERT_SHA256"
       - uses: actions/upload-artifact@v4

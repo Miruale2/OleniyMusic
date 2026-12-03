@@ -1,4 +1,5 @@
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -72,6 +73,25 @@ class ReleaseMetadataTests(unittest.TestCase):
 
 
 class ReleaseArtifactTests(unittest.TestCase):
+    def test_pinned_toolchain_does_not_pick_a_different_installed_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for version in ("36.0.0", "37.0.0"):
+                tool = root / "build-tools" / version / "apksigner"
+                tool.parent.mkdir(parents=True)
+                tool.touch()
+            with patch.dict(os.environ, {"ANDROID_HOME": directory,
+                                         "ANDROID_BUILD_TOOLS_VERSION": "36.0.0"}):
+                self.assertEqual(release.find_tool("apksigner"),
+                                 str(root / "build-tools/36.0.0/apksigner"))
+
+    def test_missing_pinned_tool_does_not_fall_back_to_path(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ, {"ANDROID_HOME": directory, "ANDROID_BUILD_TOOLS_VERSION": "36.0.0"}
+        ):
+            with self.assertRaisesRegex(ValueError, "Pinned Android tool"):
+                release.find_tool("apksigner")
+
     @patch.object(release.subprocess, "check_output")
     def test_reads_actual_apk_package_and_version(self, command):
         command.return_value = "package: name='dev.oleniy.music' versionCode='16' versionName='1.3.4'\n"

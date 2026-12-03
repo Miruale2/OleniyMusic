@@ -32,6 +32,14 @@ def metadata(root=ROOT, ref=None):
 
 def find_tool(name):
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    version = os.environ.get("ANDROID_BUILD_TOOLS_VERSION")
+    if version:
+        if not sdk or not re.fullmatch(r"\d+\.\d+\.\d+(?:-[\w.]+)?", version):
+            raise ValueError("A pinned build-tools version requires a valid ANDROID_HOME/version")
+        pinned = Path(sdk) / "build-tools" / version / name
+        if not pinned.is_file():
+            raise ValueError(f"Pinned Android tool not installed: {pinned}")
+        return str(pinned)
     candidates = list((Path(sdk) / "build-tools").glob(f"*/{name}")) if sdk else []
     if candidates:
         return str(max(candidates, key=lambda p: tuple(
@@ -73,7 +81,11 @@ def verify_signer(apk, apksigner, expected):
     )
     signers = re.findall(r"Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]+)", output)
     if len(signers) != 1 or signers[0].lower() != expected:
-        raise ValueError("APK signer does not match the persistent release certificate")
+        # Certificate fingerprints are public; never include key/password data.
+        raise ValueError(
+            f"APK signer does not match the persistent release certificate: "
+            f"observed {signers}, expected {expected}"
+        )
     return expected
 
 

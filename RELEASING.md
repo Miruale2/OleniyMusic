@@ -27,6 +27,10 @@ analyze/test → release build → Android media-service regressions → про�
 Публикация получает `contents: write` только в отдельной job. Для неё
 достаточно стандартного `GITHUB_TOKEN`, персональный PAT в workflow не нужен.
 Ключ подписи не передаётся в job публикации; после сборки удаляется.
+Сертификат восстановленного keystore проверяется до сборки. Финальный APK
+явно подписывается `apksigner` из закреплённого build-tools 36.0.0 тем же ключом;
+проверка fingerprint после подписи остаётся обязательной. Gradle/debug-key
+по умолчанию на случайном runner не определяет подпись распространяемого APK.
 
 Репозиторий использует Git objects **SHA-256**. Для checkout в Actions явно
 задан `GIT_DEFAULT_HASH=sha256`; без этого Git на runner создаёт SHA-1 repo и
