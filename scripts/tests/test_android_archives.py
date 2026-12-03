@@ -67,11 +67,38 @@ class ArchivePublicationTests(unittest.TestCase):
     @patch.object(archives, "gh")
     def test_incomplete_upload_stays_draft(self, gh):
         self.save()
-        gh.side_effect = ["[]", None, None, '{"assets":[]}']
+        gh.side_effect = ["[]", '{"object":{"type":"commit","sha":"' + "a" * 40 + '"}}',
+                          '{"id":123}', '{"id":123,"assets":[]}', None, '{"id":123,"assets":[]}']
         with self.assertRaisesRegex(ValueError, "leaving draft"):
             archives.publish(self.manifest, "owner/repository")
-        self.assertFalse(any(call.args[:2] == ("release", "edit")
-                             for call in gh.call_args_list))
+        self.assertFalse(any("PATCH" in call.args for call in gh.call_args_list))
+
+    @patch.object(archives, "gh")
+    def test_archive_tag_must_match_documented_source(self, gh):
+        self.save()
+        gh.side_effect = ["[]", '{"object":{"type":"commit","sha":"' + "b" * 40 + '"}}']
+        with self.assertRaisesRegex(ValueError, "documented target"):
+            archives.publish(self.manifest, "owner/repository")
+        self.assertFalse(any("POST" in call.args for call in gh.call_args_list))
+
+    @patch.object(archives.time, "sleep")
+    @patch.object(archives.subprocess, "check_output")
+    def test_safe_read_can_retry_connection_failure(self, command, sleep):
+        import subprocess
+        command.side_effect = [subprocess.CalledProcessError(1, "gh"), "[]"]
+        self.assertEqual(archives.gh("api", "repos/owner/repo/releases", capture=True), "[]")
+        self.assertEqual(command.call_count, 2)
+        sleep.assert_called_once()
+
+    @patch.object(archives.time, "sleep")
+    @patch.object(archives.subprocess, "check_output")
+    def test_release_creation_is_not_blindly_retried(self, command, sleep):
+        import subprocess
+        command.side_effect = subprocess.CalledProcessError(1, "gh")
+        with self.assertRaises(subprocess.CalledProcessError):
+            archives.gh("api", "--method", "POST", "repos/owner/repo/releases", capture=True)
+        self.assertEqual(command.call_count, 1)
+        sleep.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -59,6 +59,9 @@ jobs:
           java-version: '21'
       - uses: android-actions/setup-android@v3
         if: matrix.platform == 'android'
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358 cmake;3.22.1'
+          log-accepted-android-sdk-licenses: false
       - uses: subosito/flutter-action@v2
         with:
           channel: stable

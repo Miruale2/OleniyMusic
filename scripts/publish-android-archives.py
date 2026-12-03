@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import time
 import zipfile
 
 
@@ -53,9 +54,22 @@ def validate(manifest):
 
 
 def gh(*args, capture=False):
-    return subprocess.check_output(["gh", *args], text=True) if capture else subprocess.run(
-        ["gh", *args], check=True
-    )
+    # GET/PATCH and clobbering assets of an unpublished draft are retry-safe.
+    # Never blindly retry POST /releases: its response may have been lost after
+    # creation; the next invocation must discover the draft by listing releases.
+    method = args[args.index("--method") + 1] if "--method" in args else "GET"
+    retry_safe = (args[0] == "api" and method in ("GET", "PATCH")) or args[:2] == ("release", "upload")
+    for attempt in range(4):
+        try:
+            return subprocess.check_output(["gh", *args], text=True) if capture else subprocess.run(
+                ["gh", *args], check=True
+            )
+        except subprocess.CalledProcessError:
+            if not retry_safe or attempt == 3:
+                raise
+            print(f"Retrying GitHub {method} operation after a failed request ({attempt + 1}/3)",
+                  flush=True)
+            time.sleep(2 ** (attempt + 1))
 
 
 def publish(manifest, repository, dry_run=False):
@@ -81,20 +95,43 @@ def publish(manifest, repository, dry_run=False):
         metadata = apk.with_suffix(".json")
         metadata.write_text(json.dumps(entry, indent=2, ensure_ascii=False) + "\n")
         if tag not in existing:
-            gh("release", "create", tag, "--repo", repository, "--draft",
-               "--target", entry["target"], "--title",
-               f"Олений Music {entry['version']}" + (" · архив" if entry.get("archive") else ""),
-               "--notes-file", str(notes))
-        gh("release", "upload", tag, "--repo", repository, "--clobber",
-           str(apk), str(checksum), str(metadata))
-        assets = json.loads(gh("release", "view", tag, "--repo", repository,
-                              "--json", "assets", capture=True))["assets"]
+            # Historical tags must already point to the documented source/base
+            # commit. Omitting target_commitish on an EXISTING tag avoids gh's
+            # extra workflow-scope requirement for historical workflow commits.
+            ref = json.loads(gh("api", f"repos/{repository}/git/ref/tags/{tag}", capture=True))
+            if ref["object"]["type"] != "commit" or ref["object"]["sha"] != entry["target"]:
+                raise ValueError(f"Archive tag {tag} does not match its documented target")
+            title = f"Олений Music {entry['version']}" + (" · архив" if entry.get("archive") else "")
+            created = json.loads(gh(
+                "api", "--method", "POST", f"repos/{repository}/releases",
+                "-f", f"tag_name={tag}", "-f", f"name={title}",
+                "-F", "draft=true", "-F", "prerelease=false",
+                "-F", f"body=@{notes}", capture=True,
+            ))
+            release_id = created["id"]
+        else:
+            release_id = existing[tag]["id"]
+        remote = json.loads(gh("api", f"repos/{repository}/releases/{release_id}", capture=True))
+        uploaded_by_name = {a["name"]: a for a in remote["assets"]}
+        pending = []
+        for path in (apk, checksum, metadata):
+            with path.open("rb") as stream:
+                digest = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+            asset = uploaded_by_name.get(path.name, {})
+            if asset.get("size") != path.stat().st_size or asset.get("digest") != digest:
+                pending.append(str(path))
+        if pending:
+            gh("release", "upload", tag, "--repo", repository, "--clobber", *pending)
+        # The /releases/tags endpoint does not resolve drafts. Use their ID.
+        remote = json.loads(gh("api", f"repos/{repository}/releases/{release_id}", capture=True))
+        assets = remote["assets"]
         expected_assets = {p.name: p.stat().st_size for p in (apk, checksum, metadata)}
         uploaded = {a["name"]: a["size"] for a in assets}
         if any(uploaded.get(name) != size for name, size in expected_assets.items()):
             raise ValueError(f"Release {tag} asset upload is incomplete; leaving draft")
-        gh("release", "edit", tag, "--repo", repository, "--draft=false",
-           "--latest=false" if entry.get("archive") else "--latest")
+        gh("api", "--method", "PATCH", f"repos/{repository}/releases/{remote['id']}",
+           "-F", "draft=false", "-f",
+           "make_latest=false" if entry.get("archive") else "make_latest=true", "--silent")
         print(f"Published {tag}")
 
 
