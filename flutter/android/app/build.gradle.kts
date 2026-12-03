@@ -29,11 +29,18 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("distribution") {
+            System.getenv("OLENIY_KEYSTORE")?.let { storeFile = file(it) }
+            storePassword = System.getenv("OLENIY_STORE_PASSWORD")
+            keyAlias = System.getenv("OLENIY_KEY_ALIAS")
+            keyPassword = System.getenv("OLENIY_KEY_PASSWORD")
+        }
+    }
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (System.getenv("OLENIY_KEYSTORE").isNullOrBlank())
+                signingConfigs.getByName("debug") else signingConfigs.getByName("distribution")
         }
     }
 }

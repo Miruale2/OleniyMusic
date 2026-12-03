@@ -11,7 +11,7 @@ def test_kubernetes_resources():
         if file.name != "kustomization.yaml":
             resources.extend(yaml.safe_load_all(file.read_text()))
     deployments = {item["metadata"]["name"]: item for item in resources if item["kind"] == "Deployment"}
-    assert set(deployments) == {"auth", "catalog", "ingest", "stream", "worker", "importer", "gateway"}
+    assert set(deployments) == {"auth", "catalog", "ingest", "stream", "worker", "importer", "gateway", "p2p-seeder"}
     for item in deployments.values():
         pod = item["spec"]["template"]["spec"]
         assert pod["securityContext"]["runAsNonRoot"]

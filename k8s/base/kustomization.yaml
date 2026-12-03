@@ -7,4 +7,5 @@ resources:
   - storage.yaml
   - services.yaml
   - network-policy.yaml
+  - p2p-seeder.yaml
   - ../../gateway

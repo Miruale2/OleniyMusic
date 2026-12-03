@@ -291,6 +291,11 @@ class MusicController extends ChangeNotifier {
       );
       design = saved['design'] as String? ?? 'google';
       profileName = saved['profileName'] as String? ?? 'Меломан';
+      try {
+        torrents.localSeed = TorrentService.seedAddress(
+          saved['p2pServer'] as String? ?? '',
+        );
+      } catch (_) {}
       history.addAll((saved['history'] as List? ?? []).cast<String>());
       listened.addAll(
         (saved['listened'] as Map? ?? {}).map(
@@ -332,7 +337,12 @@ class MusicController extends ChangeNotifier {
     _reindexTracks();
     playback.onNext = next;
     playback.onCompleted = completed;
-    playback.onStop = stopWave;
+    playback.onStop = () {
+      stopWave();
+      current = null;
+      queue.clear();
+      notifyListeners();
+    };
     playback.onPrevious = previous;
     _playerErrors = playback.player.stream.error.listen(_playbackFailed);
     playback.onError = _playbackFailed;
@@ -391,6 +401,7 @@ class MusicController extends ChangeNotifier {
       'playlists': _playlists.map((t) => t.toJson()).toList(),
       'design': design,
       'profileName': profileName,
+      'p2pServer': torrents.localSeed?.toString(),
       'history': List<String>.from(history),
       'listened': Map<String, int>.from(listened),
     };
@@ -455,6 +466,15 @@ class MusicController extends ChangeNotifier {
     design = value;
     notifyListeners();
     await save();
+  }
+
+  Future<void> setP2pServer(String value) async {
+    final address = TorrentService.seedAddress(value);
+    torrents.cancel();
+    torrents.localSeed = address;
+    torrentResults = [];
+    await save();
+    notifyListeners();
   }
 
   Future<void> rename(String name) async {

@@ -286,36 +286,6 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
           ),
         ],
       ),
-      bottomNavigationBar: c.current == null
-          ? null
-          : SafeArea(
-              top: false,
-              child: Material(
-                color: Theme.of(context).colorScheme.surfaceContainerHigh,
-                child: ListTile(
-                  leading: Artwork(track: c.displayTrack(c.current!), size: 40),
-                  title: Text(
-                    c.current!.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    c.current!.artist,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: StreamBuilder<bool>(
-                    stream: c.playback.player.stream.playing,
-                    initialData: c.playback.player.state.playing,
-                    builder: (_, state) => IconButton(
-                      tooltip: state.data! ? 'Пауза' : 'Продолжить',
-                      onPressed: () => c.playback.toggle(),
-                      icon: Icon(state.data! ? Icons.pause : Icons.play_arrow),
-                    ),
-                  ),
-                ),
-              ),
-            ),
       body: CustomScrollView(
         slivers: [
           SliverPadding(

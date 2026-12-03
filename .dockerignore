@@ -5,5 +5,7 @@
 data
 dist
 android
+flutter
+public-media
 **/__pycache__
 **/.pytest_cache

@@ -56,6 +56,7 @@ class PublicCatalog {
   final bool _ownsClient;
   final Duration connectTimeout;
   final Duration readTimeout;
+  final Duration retryDelay;
   final Map<String, _SiteCookie> _cookies = {};
   Future<void>? _initializing;
   bool _disposed = false;
@@ -64,6 +65,7 @@ class PublicCatalog {
     http.Client? client,
     this.connectTimeout = const Duration(seconds: 12),
     this.readTimeout = const Duration(seconds: 25),
+    this.retryDelay = const Duration(milliseconds: 300),
   }) : _client = client ?? http.Client(),
        _ownsClient = client == null;
 
@@ -277,10 +279,12 @@ class PublicCatalog {
   ) async {
     for (var attempt = 0; attempt < 2; attempt++) {
       _checkOpen();
-      final request = http.Request('GET', uri)
-        ..followRedirects = false
-        ..maxRedirects = 0
-        ..headers.addAll(headers);
+      final abort = Completer<void>();
+      final request =
+          http.AbortableRequest('GET', uri, abortTrigger: abort.future)
+            ..followRedirects = false
+            ..maxRedirects = 0
+            ..headers.addAll(headers);
       _cookies.removeWhere((_, cookie) => cookie.expired);
       final cookies = _cookies.values.where((cookie) => cookie.matches(uri));
       if (cookies.isNotEmpty) {
@@ -301,6 +305,7 @@ class PublicCatalog {
               connectTimeout,
               onTimeout: () {
                 expired = true;
+                if (!abort.isCompleted) abort.complete();
                 throw TimeoutException('Hitmox');
               },
             );
@@ -317,7 +322,7 @@ class PublicCatalog {
           throw const CatalogException('Не удалось подключиться к Hitmox');
         }
       }
-      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await Future<void>.delayed(retryDelay);
     }
     throw const CatalogException('Нет соединения с Hitmox');
   }
@@ -329,9 +334,20 @@ class PublicCatalog {
   }) async {
     final reader = StreamIterator<List<int>>(response.stream);
     final bytes = BytesBuilder(copy: false);
+    // Allow a slow but progressing VPN connection; cap the complete response too.
     final clock = Stopwatch()..start();
+    final totalBudget = readTimeout * 4;
     try {
-      while (await reader.moveNext().timeout(readTimeout - clock.elapsed)) {
+      while (true) {
+        final remainingTotal = totalBudget - clock.elapsed;
+        final remainingTime = remainingTotal < readTimeout
+            ? remainingTotal
+            : readTimeout;
+        if (remainingTime <= Duration.zero) {
+          throw TimeoutException('Hitmox body', readTimeout);
+        }
+        final hasChunk = await reader.moveNext().timeout(remainingTime);
+        if (!hasChunk) break;
         _checkOpen();
         final chunk = reader.current;
         final remaining = limit - bytes.length;
@@ -341,7 +357,7 @@ class PublicCatalog {
         bytes.add(
           chunk.length > remaining ? chunk.sublist(0, remaining) : chunk,
         );
-        if (prefixOnly && bytes.length == limit) break;
+        if (prefixOnly && bytes.length >= limit) break;
       }
       return bytes.takeBytes();
     } on TimeoutException {

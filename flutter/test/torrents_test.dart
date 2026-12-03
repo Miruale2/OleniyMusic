@@ -12,6 +12,27 @@ import 'package:oleniy_music/services/torrents.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
+  test('local Kubernetes seed downloads verified demo over peerwire', () async {
+    final address = Platform.environment['OLENIY_TEST_SEED'];
+    if (address == null) return;
+    final service = TorrentService()
+      ..localSeed = TorrentService.seedAddress(address);
+    final directory = await Directory.systemTemp.createTemp(
+      'oleniy-seed-test-',
+    );
+    try {
+      final result = (await service.search('aurora')).single;
+      final files = await service.download(result, directory);
+      expect(files, hasLength(1));
+      expect(
+        await File(files.single).readAsBytes(),
+        await File('assets/audio/aurora.mp3').readAsBytes(),
+      );
+    } finally {
+      service.dispose();
+      await directory.delete(recursive: true);
+    }
+  }, skip: Platform.environment['OLENIY_TEST_SEED'] == null);
   test(
     'search uses original endpoint, filters, deduplicates and sorts',
     () async {

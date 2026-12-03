@@ -4,6 +4,7 @@ __pycache__/
 .env
 .tools/
 /data/
+/public-media/
 dist/
 android/.gradle/
 android/.kotlin/

@@ -3,31 +3,43 @@ import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/painting.dart' show Color;
 import 'package:media_kit/media_kit.dart' show Player, Media;
 
 import '../models.dart';
+import 'android_widget.dart';
 
 /// Keeps the same player alive while mobile UI is in the background.
 class Playback extends BaseAudioHandler with SeekHandler {
-  Playback() {
+  Playback({Player? player, this.idleTimeout = const Duration(minutes: 10)})
+    : player = player ?? Player() {
     _subscriptions.add(
-      player.stream.playing.listen((_) => _publish(), onError: _report),
+      this.player.stream.playing.listen((playing) {
+        _publish();
+        _syncWidget();
+        _idleTimer?.cancel();
+        if (!playing && _track != null) {
+          _idleTimer = Timer(idleTimeout, () {
+            if (!this.player.state.playing) unawaited(stop());
+          });
+        }
+      }, onError: _report),
     );
     _subscriptions.add(
-      player.stream.position.listen((_) => _publish(), onError: _report),
+      this.player.stream.position.listen((_) => _publish(), onError: _report),
     );
     _subscriptions.add(
-      player.stream.buffering.listen((_) => _publish(), onError: _report),
+      this.player.stream.buffering.listen((_) => _publish(), onError: _report),
     );
     _subscriptions.add(
-      player.stream.completed.listen((completed) {
+      this.player.stream.completed.listen((completed) {
         if (completed && !_closed && _trackGeneration == _generation) {
           unawaited(_consume(() async => onCompleted?.call()));
         }
       }, onError: _report),
     );
     _subscriptions.add(
-      player.stream.duration.listen((duration) {
+      this.player.stream.duration.listen((duration) {
         if (!_closed && _track != null) {
           mediaItem.add(_item(_track!, duration));
         }
@@ -35,7 +47,8 @@ class Playback extends BaseAudioHandler with SeekHandler {
     );
   }
 
-  final Player player = Player();
+  final Player player;
+  final Duration idleTimeout;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   void Function(Object)? onError;
   Future<void> _pending = Future<void>.value();
@@ -51,6 +64,15 @@ class Playback extends BaseAudioHandler with SeekHandler {
   Track? _track;
   String? _artworkPath;
   AudioSession? _session;
+  Timer? _idleTimer;
+  void _syncWidget() => unawaited(
+    AndroidWidget.publish(
+      title: _track?.title ?? '',
+      artist: _track?.artist ?? '',
+      playing: player.state.playing && _track != null,
+      artwork: _artworkPath,
+    ),
+  );
 
   static Future<Playback> create() async {
     final handler = Platform.isAndroid || Platform.isIOS
@@ -59,8 +81,10 @@ class Playback extends BaseAudioHandler with SeekHandler {
             config: const AudioServiceConfig(
               androidNotificationChannelId: 'dev.oleniy.music.playback',
               androidNotificationChannelName: 'Воспроизведение музыки',
-              androidNotificationOngoing: true,
+              androidNotificationOngoing: false,
               androidStopForegroundOnPause: true,
+              androidNotificationIcon: 'drawable/ic_stat_music',
+              notificationColor: Color(0xff698456),
             ),
           )
         : Playback();
@@ -89,6 +113,12 @@ class Playback extends BaseAudioHandler with SeekHandler {
       }
       rethrow;
     }
+    handler._syncWidget();
+    handler._subscriptions.add(
+      AudioService.notificationClicked.listen((clicked) {
+        if (clicked) AndroidWidget.onOpenPlayer?.call();
+      }),
+    );
     return handler;
   }
 
@@ -132,6 +162,7 @@ class Playback extends BaseAudioHandler with SeekHandler {
         }
         if (!active) throw StateError('Аудиовыход занят другим приложением');
         _track = track;
+        _idleTimer?.cancel();
         _artworkPath = null;
         mediaItem.add(_item(track, Duration(milliseconds: track.durationMs)));
         await player.open(media);
@@ -141,6 +172,7 @@ class Playback extends BaseAudioHandler with SeekHandler {
         }
         _trackGeneration = generation;
         _publish();
+        _syncWidget();
       } catch (_) {
         // Do not let cleanup hide the error returned to the controller.
         await _consume(_reset);
@@ -155,6 +187,7 @@ class Playback extends BaseAudioHandler with SeekHandler {
     _track = track;
     _artworkPath = artworkPath ?? _artworkPath;
     mediaItem.add(_item(track, player.state.duration));
+    _syncWidget();
   }
 
   void _publish() {
@@ -173,12 +206,14 @@ class Playback extends BaseAudioHandler with SeekHandler {
           MediaAction.seekBackward,
         },
         androidCompactActionIndices: const [0, 1, 2],
-        processingState: player.state.buffering
-            ? AudioProcessingState.buffering
-            : _track == null
+        processingState: _track == null
             ? AudioProcessingState.idle
+            : player.state.completed
+            ? AudioProcessingState.completed
+            : player.state.buffering
+            ? AudioProcessingState.buffering
             : AudioProcessingState.ready,
-        playing: player.state.playing,
+        playing: _track != null && player.state.playing,
         updatePosition: player.state.position,
         bufferedPosition: player.state.buffer,
         speed: player.state.rate,
@@ -294,10 +329,12 @@ class Playback extends BaseAudioHandler with SeekHandler {
   Future<void> _reset() => _cleanup([
     player.stop,
     () async {
+      _idleTimer?.cancel();
       _track = null;
       _artworkPath = null;
       _trackGeneration = null;
       mediaItem.add(null);
+      _syncWidget();
       playbackState.add(
         PlaybackState(
           processingState: AudioProcessingState.idle,
@@ -313,15 +350,25 @@ class Playback extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> stop() {
+    _idleTimer?.cancel();
     onStop?.call();
     ++_generation;
     if (_closed) return _closing ?? Future<void>.value();
     return _consume(() => _serialize(_reset));
   }
 
+  @override
+  Future<void> onNotificationDeleted() => stop();
+
+  @override
+  Future<void> onTaskRemoved() async {
+    if (!player.state.playing) await stop();
+  }
+
   Future<void> close() {
     if (_closing != null) return _closing!;
     _closed = true;
+    _idleTimer?.cancel();
     ++_generation;
     onNext = null;
     onCompleted = null;

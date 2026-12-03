@@ -615,6 +615,23 @@ ${item('/b', id: '2', artist: 'ENZRO')}</div>''').search(query: 'ENZRO');
     expect(cancelled, true);
     await body.close();
   });
+  test('slow progressing VPN body outlives the idle deadline', () async {
+    Stream<List<int>> slow() async* {
+      for (final chunk in ['<html>', '<body>', '</body>', '</html>']) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        yield utf8.encode(chunk);
+      }
+    }
+
+    final p = PublicCatalog(
+      client: _ProgressingClient(slow),
+      readTimeout: const Duration(milliseconds: 40),
+    );
+    // Initialization must finish (80ms total > 40ms idle), followed by search.
+    final page = await p.search(query: 'empty');
+    expect(page.tracks, isEmpty);
+    p.dispose();
+  });
   test('domain cookies, merged Expires header and path isolation', () async {
     final p = PublicCatalog(
       client: MockClient((r) async {
@@ -642,4 +659,12 @@ class _StreamingClient extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async =>
       http.StreamedResponse(body, 200);
+}
+
+class _ProgressingClient extends http.BaseClient {
+  _ProgressingClient(this.body);
+  final Stream<List<int>> Function() body;
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      http.StreamedResponse(body(), 200);
 }

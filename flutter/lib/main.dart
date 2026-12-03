@@ -11,7 +11,9 @@ import 'controller.dart';
 import 'models.dart';
 import 'widgets/artwork.dart';
 import 'widgets/discovery_page.dart';
-import 'widgets/mobile_player.dart';
+import 'widgets/player_navigation.dart';
+import 'services/android_widget.dart';
+import 'services/app_updates.dart';
 export 'widgets/artwork.dart' show Artwork;
 
 Future<void> main() async {
@@ -94,9 +96,44 @@ class _BootstrapState extends State<Bootstrap> {
   );
 }
 
-class OleniyApp extends StatelessWidget {
+class OleniyApp extends StatefulWidget {
   const OleniyApp({required this.controller, super.key});
   final MusicController controller;
+  @override
+  State<OleniyApp> createState() => _OleniyAppState();
+}
+
+class _OleniyAppState extends State<OleniyApp> {
+  final navigator = GlobalKey<NavigatorState>();
+  MusicController get controller => widget.controller;
+  AppUpdate? availableUpdate;
+  Future<void> checkUpdate() async {
+    try {
+      final update = await AppUpdates.check();
+      if (mounted && update != null) setState(() => availableUpdate = update);
+    } catch (_) {
+      /* Optional update checks must not block music or show offline errors. */
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(checkUpdate());
+    AndroidWidget.onOpenPlayer = () {
+      final context = navigator.currentState?.overlay?.context;
+      if (context != null && controller.current != null) {
+        openFullPlayer(context, controller);
+      }
+    };
+  }
+
+  @override
+  void dispose() {
+    AndroidWidget.onOpenPlayer = null;
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => _ThemeListener(
     controller: controller,
@@ -104,6 +141,36 @@ class OleniyApp extends StatelessWidget {
       cache: controller.artworkCache,
       child: MaterialApp(
         title: 'Олений Music',
+        navigatorKey: navigator,
+        builder: (context, child) => Column(
+          children: [
+            if (availableUpdate != null)
+              SafeArea(
+                bottom: false,
+                child: Material(
+                  color: Theme.of(context).colorScheme.secondaryContainer,
+                  child: ListTile(
+                    title: Text('Доступна ${availableUpdate!.tag}'),
+                    trailing: TextButton(
+                      onPressed: () => launchUrl(
+                        availableUpdate!.page,
+                        mode: LaunchMode.externalApplication,
+                      ),
+                      child: const Text('Обновить'),
+                    ),
+                    onTap: () => setState(() => availableUpdate = null),
+                  ),
+                ),
+              ),
+            Expanded(
+              child: PersistentPlayerHost(
+                controller: controller,
+                navigator: navigator,
+                child: child ?? const SizedBox.shrink(),
+              ),
+            ),
+          ],
+        ),
         debugShowCheckedModeBanner: false,
         theme: buildTheme(controller.design, Brightness.light),
         darkTheme: buildTheme(controller.design, Brightness.dark),
@@ -553,8 +620,6 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
                           ],
                         ),
                       Expanded(child: pageBody(wide)),
-                      if (c.current != null)
-                        PlayerBar(controller: c, onExpand: showPlayer),
                       if (!wide)
                         NavigationBar(
                           selectedIndex: page < 4 ? page : 0,
@@ -1401,7 +1466,50 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
           ),
       ],
       const SizedBox(height: 32),
-      const Text('Олений Music · Flutter 1.3.0'),
+      ListTile(
+        leading: const Icon(Icons.hub_outlined),
+        title: const Text('P2P-сервер в локальной сети'),
+        subtitle: Text(
+          c.torrents.localSeed?.toString() ??
+              'Не подключён · публичный поиск APIBay',
+        ),
+        onTap: () async {
+          final value = await ask(
+            'Локальный P2P-сервер',
+            initial: c.torrents.localSeed?.toString() ?? '',
+            label: 'http://IP-компьютера:8090 (пусто — выключить)',
+          );
+          if (value != null) await c.run(() => c.setP2pServer(value));
+        },
+      ),
+      ListTile(
+        leading: const Icon(Icons.system_update_outlined),
+        title: const Text('Проверить обновления'),
+        subtitle: const Text(
+          'GitHub Releases · установка с подтверждением Android',
+        ),
+        onTap: () async {
+          try {
+            final update = await AppUpdates.check();
+            if (!mounted) return;
+            if (update == null) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Более новой опубликованной APK пока нет'),
+                ),
+              );
+            } else {
+              await launchUrl(
+                update.page,
+                mode: LaunchMode.externalApplication,
+              );
+            }
+          } catch (error) {
+            c.report(error);
+          }
+        },
+      ),
+      const Text('Олений Music · Flutter 1.3.1'),
       const SizedBox(height: 6),
       const Text('Android · iOS · macOS · Windows'),
       const SizedBox(height: 24),
@@ -1616,220 +1724,7 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
     }
   }
 
-  void showPlayer() {
-    final platform = Theme.of(context).platform;
-    if (platform == TargetPlatform.android ||
-        platform == TargetPlatform.macOS) {
-      Widget player(BuildContext playerContext) => MobilePlayer(
-        controller: c,
-        onArtist: () {
-          final track = c.current;
-          Navigator.pop(playerContext);
-          if (mounted && track != null) {
-            openArtist(context, c, track.artist, id: track.artistId);
-          }
-        },
-        onAlbum: () {
-          final track = c.current;
-          Navigator.pop(playerContext);
-          if (mounted && track != null) unawaited(showTrackAlbum(track));
-        },
-        onSimilar: (track) => c.startWave(seed: track),
-      );
-      if (platform == TargetPlatform.macOS) {
-        Navigator.of(context).push<void>(
-          MaterialPageRoute(
-            fullscreenDialog: true,
-            builder: (playerContext) => Scaffold(
-              appBar: AppBar(
-                leading: IconButton(
-                  tooltip: 'Закрыть плеер',
-                  onPressed: () => Navigator.pop(playerContext),
-                  icon: const Icon(Icons.keyboard_arrow_down),
-                ),
-                title: const Text('Сейчас играет'),
-              ),
-              body: player(playerContext),
-            ),
-          ),
-        );
-      } else {
-        showModalBottomSheet<void>(
-          context: context,
-          isScrollControlled: true,
-          useSafeArea: true,
-          showDragHandle: false,
-          builder: (sheetContext) => SizedBox(
-            height: MediaQuery.sizeOf(sheetContext).height * .96,
-            child: player(sheetContext),
-          ),
-        );
-      }
-      return;
-    }
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => ListenableBuilder(
-        listenable: c,
-        builder: (context, _) {
-          final track = c.current == null ? null : c.displayTrack(c.current!);
-          if (track == null) return const SizedBox.shrink();
-          return SafeArea(
-            child: SizedBox(
-              height: MediaQuery.sizeOf(context).height * 0.85,
-              child: Column(
-                children: [
-                  Expanded(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        children: [
-                          Artwork(track: track, size: 280, highQuality: true),
-                          const SizedBox(height: 24),
-                          Text(
-                            track.title,
-                            style: Theme.of(context).textTheme.headlineSmall,
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 6),
-                          TextButton(
-                            onPressed: () {
-                              Navigator.pop(context);
-                              openArtist(
-                                this.context,
-                                c,
-                                track.artist,
-                                id: track.artistId,
-                              );
-                            },
-                            child: Text(track.artist),
-                          ),
-                          if (track.album.isNotEmpty)
-                            TextButton(
-                              onPressed: () {
-                                Navigator.pop(context);
-                                unawaited(showTrackAlbum(track));
-                              },
-                              child: Text(track.album),
-                            ),
-                          const SizedBox(height: 16),
-                          FilledButton.tonalIcon(
-                            onPressed: c.waveLoading
-                                ? null
-                                : () => c.startWave(seed: track),
-                            icon: const Icon(Icons.waves),
-                            label: const Text('В духе трека'),
-                          ),
-                          const SizedBox(height: 12),
-                          PlayerBar(controller: c, expanded: true),
-                          const SizedBox(height: 16),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              IconButton(
-                                tooltip: 'Перемешать',
-                                isSelected: c.shuffle,
-                                onPressed: c.toggleShuffle,
-                                icon: const Icon(Icons.shuffle),
-                              ),
-                              IconButton(
-                                tooltip: 'Повтор: ${c.repeat.name}',
-                                isSelected: c.repeat != RepeatMode.off,
-                                onPressed: c.toggleRepeat,
-                                icon: Icon(
-                                  c.repeat == RepeatMode.one
-                                      ? Icons.repeat_one
-                                      : Icons.repeat,
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: 'В избранное',
-                                onPressed: () => c.favorite(track),
-                                icon: Icon(
-                                  (c.tracks
-                                                  .where(
-                                                    (t) => t.id == track.id,
-                                                  )
-                                                  .firstOrNull ??
-                                              track)
-                                          .liked
-                                      ? Icons.favorite
-                                      : Icons.favorite_outline,
-                                ),
-                              ),
-                            ],
-                          ),
-                          StreamBuilder<double>(
-                            stream: c.playback.player.stream.volume,
-                            initialData: c.playback.player.state.volume,
-                            builder: (context, snapshot) => Row(
-                              children: [
-                                const Icon(Icons.volume_down),
-                                Expanded(
-                                  child: Slider(
-                                    value: snapshot.data!.clamp(0, 100),
-                                    max: 100,
-                                    label: '${snapshot.data!.round()}%',
-                                    onChanged: c.playback.player.setVolume,
-                                  ),
-                                ),
-                                const Icon(Icons.volume_up),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              'Очередь · ${c.queue.length}',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                          ),
-                          SizedBox(
-                            height: 280,
-                            child: ListView.builder(
-                              itemCount: c.queue.length,
-                              itemBuilder: (context, index) {
-                                final item = c.queue[index];
-                                return ListTile(
-                                  selected: item.id == track.id,
-                                  leading: Artwork(
-                                    track: c.displayTrack(item),
-                                    size: 40,
-                                  ),
-                                  title: Text(
-                                    item.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  subtitle: Text(
-                                    item.artist,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  onTap: () => c.play(
-                                    item,
-                                    List<Track>.from(c.queue),
-                                    keepWave: c.waveActive,
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
+  void showPlayer() => openFullPlayer(context, c);
 }
 
 String time(Duration duration) {

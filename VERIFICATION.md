@@ -1,4 +1,44 @@
-# Проверка версии 0.8.0 · 2 декабря 2026
+# Проверка huii Flutter 1.3.1+13 · 3 декабря 2026
+
+База ветки `huii`: `cefd175`. Изменён Flutter-клиент, старый Kotlin сохранён.
+
+- Flutter 3.50.1/Dart 3.14: analyze без ошибок/предупреждений, 17 info
+  о deprecated Material re-export. Полный набор: **361 тест пройден**,
+  1 опциональный тест настоящего локального seed пропущен по умолчанию.
+- Дополнительно с `OLENIY_TEST_SEED=http://127.0.0.1:8090`:
+  **21 torrent-тест пройден**, включая полную загрузку CC0 demo из k8s
+  по TCP peerwire с проверкой байтов. Backend: **45 тестов пройдено**.
+- Новые регрессии: mini-player над Navigator и доступ из pushed route;
+  notification delete → idle/null metadata; paused task removal → stop,
+  active task removal сохраняет музыку; timeout паузы; медленная progressing
+  HTML stream; GitHub update version/origin validation; seed socket protocol.
+- `flutter build apk --debug` и `--release` успешны. Финальный APK:
+  **82 085 799 байт**, package `dev.oleniy.music`, versionCode 13,
+  versionName 1.3.1, minSdk 26, targetSdk 36. SHA-256:
+  `d84c9da57acd5afad6cb4ae497f968ad016fffa60eb1786b8031e9a3deb0df79`.
+- Release-оптимизированная сборка подписана **локальным debug key**,
+  не production signing key. Подпись v2 и ZIP проверены. Сертификат совпадает
+  с прежними локальными APK: `64e6dd07529381caa08d5ac29034a012f635a1e52b0287964bd064c828fdda33`.
+- Android widget Kotlin/XML и notification permission включены в сборку.
+  Реального Android/эмулятора нет: RemoteViews, launcher, OEM lock-screen,
+  notification dismissal и background lifecycle проверены кодом/тестами,
+  **не на телефоне**. Flutter хранит отдельную библиотеку от Kotlin;
+  одинаковая подпись не означает миграцию старой Room-библиотеки.
+- kind v1.35.0/rootless Docker: все 8 deployments и MySQL Ready,
+  schema init Complete. Настоящий gateway smoke: register 201, upload 202,
+  worker Opus encode, stream Range 206/OggS. P2P подкаталог read-only,
+  только `aurora.mp3` из CC0 assets. Доступ/управление: `LOCAL_DEPLOYMENT.md`.
+- VPN: активный tun0; Hitmox curl получает 20-секундный connect timeout.
+  Исправлены expired request cancellation/idle vs total read deadline.
+  Не доказано устранение проблем конкретного VPN; отключение VPN не выполнялось.
+- Workflow подписанных Releases добавлен, signing secrets/тег/публикация
+  Release **не настроены и не выполнялись**. Клиент предлагает только более
+  новую стабильную опубликованную APK; установка требует подтверждения Android.
+- Сборочные предупреждения: file_picker использует KGP, deprecated Java 8
+  compiler options в сторонних plugins. Нативные зависимости скачаны с
+  проверкой checksum плагина; сертификаты TLS не отключались.
+
+## Архив Kotlin 0.8.0 · 2 декабря 2026
 
 ## Проверки 0.8
 

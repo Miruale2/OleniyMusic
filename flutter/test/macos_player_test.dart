@@ -10,6 +10,7 @@ import 'package:oleniy_music/main.dart';
 import 'package:oleniy_music/models.dart';
 import 'package:oleniy_music/services/playback.dart';
 import 'package:oleniy_music/widgets/mobile_player.dart';
+import 'package:oleniy_music/widgets/player_navigation.dart';
 
 const _track = Track(
   id: 'mac-current',
@@ -138,6 +139,7 @@ void main() {
     tester,
   ) async {
     final controller = _Controller();
+    final navigator = GlobalKey<NavigatorState>();
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     addTearDown(() async {
       debugDefaultTargetPlatformOverride = null;
@@ -152,6 +154,12 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        navigatorKey: navigator,
+        builder: (_, child) => PersistentPlayerHost(
+          controller: controller,
+          navigator: navigator,
+          child: child!,
+        ),
         theme: ThemeData(platform: TargetPlatform.macOS),
         home: MusicShell(controller: controller),
       ),
@@ -160,6 +168,18 @@ void main() {
 
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.byType(MobilePlayer), findsNothing);
+    // The mini-player must survive a pushed artist/album/settings route.
+    navigator.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('Artist route')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Artist route'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('persistent-mini-player')),
+      findsOneWidget,
+    );
     await tester.tap(find.text(_track.title));
     await tester.pumpAndSettle();
 
@@ -168,7 +188,13 @@ void main() {
       Theme.of(tester.element(find.byType(MobilePlayer))).platform,
       TargetPlatform.macOS,
     );
-    expect(find.text(_track.title), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(MobilePlayer),
+        matching: find.text(_track.title),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Очередь · 1'), findsNothing);
     expect(find.byKey(const ValueKey('mobile-player-queue')), findsNothing);
     expect(find.byType(Slider), findsNWidgets(2)); // timeline + macOS volume.
@@ -187,6 +213,9 @@ void main() {
     await tester.tap(find.byTooltip('Закрыть плеер'));
     await tester.pumpAndSettle();
     expect(find.byType(MobilePlayer), findsNothing);
+    expect(find.text('Artist route'), findsOneWidget);
+    navigator.currentState!.pop();
+    await tester.pumpAndSettle();
     expect(find.byType(NavigationBar), findsOneWidget);
 
     // The minimum native window keeps the same scrollable player usable.

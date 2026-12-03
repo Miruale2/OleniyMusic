@@ -15,12 +15,14 @@ class TorrentResult {
   final String infoHash;
   final int seeders;
   final String sizeLabel;
+  final Uri? seedOrigin;
 
   const TorrentResult({
     required this.title,
     required this.infoHash,
     required this.seeders,
     required this.sizeLabel,
+    this.seedOrigin,
   });
 }
 
@@ -39,6 +41,7 @@ class TorrentCancelledException implements Exception {
 /// the original Kotlin implementation has no HTTP manifest endpoint to copy.
 /// All metadata and audio pieces are hash checked regardless of their source.
 class TorrentService {
+  Uri? localSeed;
   static final Uri searchEndpoint = Uri.https('apibay.org', '/q.php');
   static final List<Uri> defaultTrackers = List.unmodifiable([
     Uri.parse('udp://tracker.opentrackr.org:1337'),
@@ -107,6 +110,27 @@ class TorrentService {
     }
     final op = _begin(const Duration(seconds: 25));
     try {
+      final seed = localSeed;
+      if (seed != null) {
+        final bytes = await _get(
+          seed.resolve('/v1/search').replace(queryParameters: {'q': query}),
+          2 * 1024 * 1024,
+          op,
+        );
+        final data = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+        return (data['items'] as List).take(100).map((raw) {
+          final row = raw as Map<String, dynamic>;
+          final hash = '${row['info_hash']}';
+          _require(_validHash(hash), 'Invalid local seed hash');
+          return TorrentResult(
+            title: '${row['title']}',
+            infoHash: hash,
+            seeders: 1,
+            sizeLabel: _sizeLabel(row['bytes'] as int),
+            seedOrigin: seed,
+          );
+        }).toList();
+      }
       final bytes = await _get(
         searchEndpoint.replace(queryParameters: {'q': query, 'cat': '100'}),
         2 * 1024 * 1024,
@@ -174,7 +198,14 @@ class TorrentService {
         op.check();
       }
 
-      final uri = manifestUri?.call(result);
+      final local = result.seedOrigin;
+      _require(
+        local == null || local == localSeed,
+        'Локальный источник изменился. Повтори поиск',
+      );
+      final uri =
+          local?.resolve('/v1/torrents/${result.infoHash}') ??
+          manifestUri?.call(result);
       _Manifest? manifest;
       if (uri != null) {
         progress('Получение HTTP torrent-метаданных');
@@ -182,16 +213,18 @@ class TorrentService {
         manifest = _Manifest.parse(_torrentInfo(bytes), hash);
       }
       progress('Поиск пиров на torrent-трекерах');
-      final peers = (await Future.wait(
-        _trackers.map((tracker) async {
-          try {
-            return await _announce(tracker, hash, op);
-          } catch (_) {
-            op.check();
-            return <_Peer>[];
-          }
-        }),
-      )).expand((list) => list).toSet().take(100).toList();
+      final peers = local != null
+          ? await _seedPeers(local, result.infoHash, op)
+          : (await Future.wait(
+              _trackers.map((tracker) async {
+                try {
+                  return await _announce(tracker, hash, op);
+                } catch (_) {
+                  op.check();
+                  return <_Peer>[];
+                }
+              }),
+            )).expand((list) => list).toSet().take(100).toList();
       op.check();
       _require(
         peers.isNotEmpty,
@@ -358,6 +391,42 @@ class TorrentService {
         }
       }
     }
+  }
+
+  static Uri? seedAddress(String value) {
+    if (value.trim().isEmpty) return null;
+    final uri = Uri.parse(value.trim());
+    if (!['http', 'https'].contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        (uri.path.isNotEmpty && uri.path != '/')) {
+      throw ArgumentError(
+        'Нужен HTTP(S)-адрес локального P2P-сервера без пути',
+      );
+    }
+    return uri.replace(path: '');
+  }
+
+  Future<List<_Peer>> _seedPeers(Uri origin, String hash, _Operation op) async {
+    final data =
+        jsonDecode(
+              utf8.decode(
+                await _get(origin.resolve('/v1/peers/$hash'), 4096, op),
+              ),
+            )
+            as Map<String, dynamic>;
+    final port = data['port'] as int;
+    _require(port > 0 && port <= 65535, 'Invalid seed port');
+    final hosts = await op
+        .wait(
+          InternetAddress.lookup(origin.host, type: InternetAddressType.IPv4),
+        )
+        .timeout(ioTimeout);
+    _require(hosts.isNotEmpty, 'P2P-сервер не найден');
+    // Private peers allowed only at the exact user-configured seed host, never tracker responses.
+    return hosts.take(4).map((host) => _Peer(host, port)).toList();
   }
 
   /// Cancels every currently active search/download; the service can be reused.
