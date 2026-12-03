@@ -21,6 +21,7 @@ import 'services/wave_feedback.dart';
 import 'services/local_metadata.dart';
 import 'services/encrypted_audio.dart';
 import 'services/torrents.dart';
+import 'services/peer_sharing.dart';
 import 'services/library_store.dart';
 import 'services/playback.dart';
 import 'services/public_catalog.dart';
@@ -71,6 +72,7 @@ class MusicController extends ChangeNotifier {
   late final LocalMetadata localMetadata;
   final Map<String, Track> _metadataTracks = {};
   final TorrentService torrents = TorrentService();
+  final PeerSharing peerSharing = PeerSharing();
   EncryptedAudio? encryptedAudio;
   List<TorrentResult> torrentResults = [];
   bool torrentSearching = false;
@@ -425,6 +427,7 @@ class MusicController extends ChangeNotifier {
       queue.clear();
       current = null;
       jobs = [];
+      unawaited(peerSharing.stop().catchError((Object _) {}));
       unawaited(playback.stop().catchError((Object _) {}));
       unawaited(
         _secure.delete(key: 'oleniy.session').catchError((Object _) {}),
@@ -518,6 +521,7 @@ class MusicController extends ChangeNotifier {
       stopWave();
       _sessionRevision++;
       _playRevision++;
+      await peerSharing.stop();
       await playback.stop();
       current = null;
       queue.clear();
@@ -536,6 +540,7 @@ class MusicController extends ChangeNotifier {
       stopWave();
       _sessionRevision++;
       _playRevision++;
+      await peerSharing.stop();
       await playback.stop();
       current = null;
       queue.clear();
@@ -1223,6 +1228,48 @@ class MusicController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<Uri> shareTrack(Track track, InternetAddress address) async {
+    final stored = _tracksById[track.id] ?? track;
+    if (stored.scope != 'device' && stored.scope != session?.scope) {
+      throw StateError('Войдите в аккаунт владельца трека');
+    }
+    if (stored.localPath == null || encryptedAudio == null) {
+      throw StateError('Сначала скачайте трек для офлайн');
+    }
+    return peerSharing.start(
+      track: stored,
+      source: await encryptedAudio!.source(stored),
+      address: address,
+    );
+  }
+
+  Future<void> receivePeerTrack(String invitation) => run(() async {
+    final received = await peerSharing.receive(
+      invitation,
+      Directory(p.join(store.directory.path, 'peer-staging')),
+      onProgress: (done, total) {
+        progress = 'Получение по P2P: ${(done * 100 / total).floor()}%';
+        notifyListeners();
+      },
+    );
+    try {
+      final imported = await store.importFiles([received.file.path]);
+      for (final track in imported) {
+        await _commitOffline(
+          track.copyWith(
+            title: received.title,
+            artist: received.artist,
+            album: received.album,
+          ),
+        );
+      }
+      storageBytes = await _storedBytes();
+      await save();
+    } finally {
+      await received.file.parent.delete(recursive: true);
+    }
+  });
+
   Future<void> importFiles({bool zip = false}) => run(() async {
     final result = await FilePicker.platform.pickFiles(
       allowMultiple: !zip,
@@ -1459,6 +1506,7 @@ class MusicController extends ChangeNotifier {
     _waveRetry?.cancel();
     _metadataSaveTimer?.cancel();
     torrents.dispose();
+    await peerSharing.close();
     _timer?.cancel();
     _poll?.cancel();
     try {

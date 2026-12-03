@@ -78,8 +78,11 @@ class AppleBundleTests(unittest.TestCase):
         gh.return_value = json.dumps([[{"tag_name": "android-v1.3.4", "id": 123,
                                       "draft": False, "assets": [{"name": archive.name,
                                                                    "digest": "sha256:different"}]}]])
-        with self.assertRaisesRegex(ValueError, "Already published asset differs"):
-            apple.publish(self.root, "ios")
+        with patch.object(apple.metadata_module, "metadata", return_value={
+            "version": "1.3.4", "build_number": 16, "tag": "android-v1.3.4"
+        }):
+            with self.assertRaisesRegex(ValueError, "Already published asset differs"):
+                apple.publish(self.root, "ios")
         self.assertEqual(gh.call_count, 1)
 
 

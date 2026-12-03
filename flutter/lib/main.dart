@@ -14,6 +14,7 @@ import 'widgets/discovery_page.dart';
 import 'widgets/player_navigation.dart';
 import 'services/android_widget.dart';
 import 'services/app_updates.dart';
+import 'services/peer_sharing.dart';
 export 'widgets/artwork.dart' show Artwork;
 
 Future<void> main() async {
@@ -978,6 +979,7 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
                   if (action == 'album') unawaited(showTrackAlbum(track));
                   if (action == 'playlist') unawaited(addToPlaylist(track));
                   if (action == 'download') unawaited(c.download(track));
+                  if (action == 'peer-share') unawaited(sharePeerTrack(track));
                   if (action == 'remove' && playlist != null) {
                     unawaited(c.removeFromPlaylist(playlist, track));
                   }
@@ -1000,6 +1002,11 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
                     value: 'playlist',
                     child: Text('Добавить в плейлист'),
                   ),
+                  if (track.localPath != null)
+                    const PopupMenuItem(
+                      value: 'peer-share',
+                      child: Text('Поделиться по P2P'),
+                    ),
                   if (track.localPath == null &&
                       ['hitmox', 'server'].contains(track.kind))
                     const PopupMenuItem(
@@ -1472,6 +1479,28 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
       ],
       const SizedBox(height: 32),
       ListTile(
+        leading: const Icon(Icons.wifi_outlined),
+        title: const Text('Получить трек по P2P'),
+        subtitle: const Text('Прямая передача между устройствами в одной сети'),
+        onTap: () async {
+          final link = await ask(
+            'P2P-ссылка на трек',
+            label: 'Вставьте ссылку отправителя',
+          );
+          if (link != null && link.trim().isNotEmpty)
+            await c.receivePeerTrack(link);
+        },
+      ),
+      if (c.peerSharing.invitation != null)
+        ListTile(
+          leading: const Icon(Icons.stop_circle_outlined),
+          title: const Text('Остановить P2P-раздачу'),
+          onTap: () async {
+            await c.peerSharing.stop();
+            if (mounted) setState(() {});
+          },
+        ),
+      ListTile(
         leading: const Icon(Icons.hub_outlined),
         title: const Text('P2P-сервер в локальной сети'),
         subtitle: Text(
@@ -1746,6 +1775,78 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
         values[2],
         register ? values[3] : null,
       );
+    }
+  }
+
+  Future<void> sharePeerTrack(Track track) async {
+    try {
+      final addresses = await PeerSharing.addresses();
+      if (!mounted) return;
+      if (addresses.isEmpty)
+        throw StateError('Подключитесь к Wi-Fi или локальной сети');
+      var address = addresses.first;
+      if (addresses.length > 1) {
+        final selected = await showDialog<String>(
+          context: context,
+          builder: (context) => SimpleDialog(
+            title: const Text('Адрес устройства в общей сети'),
+            children: [
+              for (final value in addresses)
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(context, value.address),
+                  child: Text(value.address),
+                ),
+            ],
+          ),
+        );
+        if (selected == null) return;
+        address = addresses.firstWhere((value) => value.address == selected);
+      }
+      final invitation = await c.shareTrack(track, address);
+      if (!mounted) return;
+      setState(() {});
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Поделиться треком по P2P'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('${track.artist} — ${track.title}'),
+              const SizedBox(height: 12),
+              SelectableText('$invitation'),
+              const SizedBox(height: 12),
+              const Text(
+                'Оба устройства должны быть в одной доверенной сети. '
+                'Ссылка даёт доступ к этому треку на 15 минут. '
+                'Оставьте приложение открытым; передача идёт напрямую.',
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                await c.peerSharing.stop();
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+                if (mounted) setState(() {});
+              },
+              child: const Text('Остановить'),
+            ),
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: '$invitation'));
+              },
+              child: const Text('Копировать ссылку'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Готово'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      c.report(error);
     }
   }
 

@@ -13,7 +13,7 @@ bearer = HTTPBearer(auto_error=False)
 MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT", "./data/media")).resolve()
 
 
-def make_app(name):
+def make_app(name, *, readiness_checks=()):
     app = FastAPI(title=f"Олений Пенис / {name}", docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.get("/health/live")
@@ -26,6 +26,8 @@ def make_app(name):
             db.execute(text("SELECT 1"))
             db.execute(text("SELECT id FROM users LIMIT 1"))
             db.execute(text("SELECT id FROM tracks LIMIT 1"))
+            for model in readiness_checks:
+                db.execute(select(model).limit(0))
         except Exception:
             raise HTTPException(503, "MySQL недоступен") from None
         return {"status": "ready"}

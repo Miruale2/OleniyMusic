@@ -17,6 +17,7 @@ android {
     defaultConfig {
         // Preserve the existing Android application ID.
         applicationId = "dev.oleniy.music"
+        manifestPlaceholders["appLabel"] = "Олений Music"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 26
@@ -38,6 +39,13 @@ android {
         }
     }
     buildTypes {
+        debug {
+            // CI/developer debug keys vary by machine. Keep test builds beside
+            // the installed release instead of conflicting with its signer.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+            manifestPlaceholders["appLabel"] = "Олений Music · Debug"
+        }
         release {
             signingConfig = if (System.getenv("OLENIY_KEYSTORE").isNullOrBlank())
                 signingConfigs.getByName("debug") else signingConfigs.getByName("distribution")

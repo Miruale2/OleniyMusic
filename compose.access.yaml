@@ -1,0 +1,17 @@
+# Local, opt-in foundation; does not change the running production gateway.
+# docker compose -f compose.yaml -f compose.access.yaml up -d --build access
+services:
+  access:
+    image: oleniy-penis-backend:0.2.0
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: [uvicorn, music.access:app, --host, 0.0.0.0, --port, '8000', --no-access-log]
+    environment:
+      DATABASE_URL: mysql+pymysql://music:${MYSQL_PASSWORD:?Configure local env}@mysql:3306/music?charset=utf8mb4
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    networks: [private]
+    ports: ['127.0.0.1:8082:8000']
+    restart: unless-stopped
