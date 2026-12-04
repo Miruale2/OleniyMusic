@@ -1,5 +1,29 @@
 # Android APK → GitHub Releases
 
+## Windows и Linux
+
+`.github/workflows/desktop-release.yml` собирает Windows x64 на Windows
+runner и Linux x64 на Ubuntu 22.04 после push в `penis` и вручную.
+Файлы добавляются к тому же `android-vX.Y.Z`; Android и Apple assets
+не заменяются. Каждая платформа может публиковаться независимо от другой.
+
+- Windows 10/11 x64: `windows-x64-Setup.exe` — per-user установщик Inno
+  Setup; либо ZIP portable bundle. В ZIP нужен **весь** каталог с DLL/data,
+  одиночный `oleniy_music.exe` не самодостаточен. Visual C++ runtime DLL
+  включены. Authenticode-сертификата нет, возможен SmartScreen.
+- Linux x64: `linux-x64.tar.gz`, распаковать и запустить
+  `./start-oleniy-music.sh`. Сохраняются executable bits и структура lib/data.
+  Сборка Ubuntu 22.04, glibc 2.35+. Нужны GTK3, libsecret, libmpv и
+  desktop keyring/Secret Service. Для Ubuntu 22.04: `sudo apt install libgtk-3-0
+  libsecret-1-0 libmpv1 gnome-keyring`; на Ubuntu 24.04 используется `libmpv2`.
+  Не заявлена переносимость на musl/Alpine.
+
+Перед упаковкой проверяются PE/ELF архитектура, runtime/assets и отсутствие
+приватных ключей/выходящих из bundle symlink. На Windows выполняется startup
+smoke-test, на Linux — native encrypted playback test с виртуальным экраном
+и PulseAudio sink. Рядом с файлами публикуются SHA256, JSON исходного commit
+и README по установке.
+
 ## macOS и iPhone
 
 `.github/workflows/apple-release.yml` собирает обе платформы на macOS runner
