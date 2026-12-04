@@ -23,6 +23,10 @@ jobs:
           java-version: '21'
           cache: gradle
       - uses: android-actions/setup-android@v3
+        with:
+          # The action's default includes the removed legacy SDK "tools".
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
       - run: python3 scripts/check-room-migration.py
       # Live network tests stay skipped: no OLENIY_LIVE_* variables here.
       - run: ./gradlew --no-daemon :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
