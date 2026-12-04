@@ -55,3 +55,19 @@ def test_android_transparent_navigation_keeps_controls_inside_safe_area():
     assert "Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q" in activity
     assert "WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)" in ui
     assert "tonalElevation = 0.dp" in ui
+
+
+def test_go_service_commands():
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text())
+    for name in ["auth", "catalog", "ingest", "stream", "worker", "importer"]:
+        assert compose["services"][name]["command"] == ["oleniy", name]
+    assert compose["services"]["init"]["command"] == ["oleniy", "migrate"]
+    assert compose["x-backend"]["healthcheck"]["test"] == ["CMD", "oleniy", "healthcheck"]
+    assert "FROM golang:" in (ROOT / "backend/Dockerfile").read_text()
+
+
+if __name__ == "__main__":
+    tests = [value for name, value in list(globals().items()) if name.startswith("test_")]
+    for test in tests:
+        test()
+    print(f"{len(tests)} manifest/client checks passed")

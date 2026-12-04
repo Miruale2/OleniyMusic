@@ -35,16 +35,11 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
       - name: auth
-        image: oleniy-penis-backend:0.2.0
+        image: oleniy-music-backend:go
         imagePullPolicy: IfNotPresent
         command:
-        - uvicorn
-        - music.auth:app
-        - --host
-        - 0.0.0.0
-        - --port
-        - '8000'
-        - --no-access-log
+        - oleniy
+        - auth
         env:
         - name: DATABASE_URL
           valueFrom:
@@ -123,16 +118,11 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
       - name: catalog
-        image: oleniy-penis-backend:0.2.0
+        image: oleniy-music-backend:go
         imagePullPolicy: IfNotPresent
         command:
-        - uvicorn
-        - music.catalog:app
-        - --host
-        - 0.0.0.0
-        - --port
-        - '8000'
-        - --no-access-log
+        - oleniy
+        - catalog
         env:
         - name: DATABASE_URL
           valueFrom:
@@ -211,16 +201,11 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
       - name: ingest
-        image: oleniy-penis-backend:0.2.0
+        image: oleniy-music-backend:go
         imagePullPolicy: IfNotPresent
         command:
-        - uvicorn
-        - music.ingest:app
-        - --host
-        - 0.0.0.0
-        - --port
-        - '8000'
-        - --no-access-log
+        - oleniy
+        - ingest
         env:
         - name: DATABASE_URL
           valueFrom:
@@ -310,16 +295,11 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
       - name: stream
-        image: oleniy-penis-backend:0.2.0
+        image: oleniy-music-backend:go
         imagePullPolicy: IfNotPresent
         command:
-        - uvicorn
-        - music.stream:app
-        - --host
-        - 0.0.0.0
-        - --port
-        - '8000'
-        - --no-access-log
+        - oleniy
+        - stream
         env:
         - name: DATABASE_URL
           valueFrom:
@@ -392,12 +372,11 @@ spec:
       terminationGracePeriodSeconds: 6000
       containers:
       - name: worker
-        image: oleniy-penis-backend:0.2.0
+        image: oleniy-music-backend:go
         imagePullPolicy: IfNotPresent
         command:
-        - python
-        - -m
-        - music.worker
+        - oleniy
+        - worker
         env:
         - name: DATABASE_URL
           valueFrom:
@@ -456,12 +435,11 @@ spec:
       terminationGracePeriodSeconds: 6000
       containers:
       - name: importer
-        image: oleniy-penis-backend:0.2.0
+        image: oleniy-music-backend:go
         imagePullPolicy: IfNotPresent
         command:
-        - python
-        - -m
-        - music.importer
+        - oleniy
+        - importer
         env:
         - name: DATABASE_URL
           valueFrom:

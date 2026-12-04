@@ -57,7 +57,7 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: schema-init-v2
+  name: schema-init-go-v1
 spec:
   backoffLimit: 6
   template:
@@ -68,9 +68,9 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001}
       containers:
         - name: schema
-          image: oleniy-penis-backend:0.2.0
+          image: oleniy-music-backend:go
           imagePullPolicy: IfNotPresent
-          command: ["python", "-m", "music.migrate"]
+          command: ["oleniy", "migrate"]
           env:
             - name: DATABASE_URL
               valueFrom:

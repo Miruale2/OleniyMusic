@@ -1,6 +1,6 @@
 name: oleniy-penis
 x-backend: &backend
-  image: oleniy-penis-backend:0.2.0
+  image: oleniy-music-backend:go
   build:
     context: .
     dockerfile: backend/Dockerfile
@@ -14,7 +14,7 @@ x-backend: &backend
     init:
       condition: service_completed_successfully
   healthcheck:
-    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready',timeout=3)"]
+    test: ["CMD", "oleniy", "healthcheck"]
     interval: 10s
     timeout: 5s
     retries: 12
@@ -37,37 +37,37 @@ services:
       retries: 30
   init:
     <<: *backend
-    command: ["python", "-m", "music.migrate"]
+    command: ["oleniy", "migrate"]
     restart: "no"
     depends_on:
       mysql: {condition: service_healthy}
     healthcheck: {disable: true}
   auth:
     <<: *backend
-    command: ["uvicorn", "music.auth:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    command: ["oleniy", "auth"]
   catalog:
     <<: *backend
     networks: [private, public]
-    command: ["uvicorn", "music.catalog:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    command: ["oleniy", "catalog"]
   ingest:
     <<: *backend
     networks: [private, public]
-    command: ["uvicorn", "music.ingest:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    command: ["oleniy", "ingest"]
     volumes: [media-data:/media]
   stream:
     <<: *backend
-    command: ["uvicorn", "music.stream:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    command: ["oleniy", "stream"]
     volumes: [media-data:/media:ro]
   worker:
     <<: *backend
-    command: ["python", "-m", "music.worker"]
+    command: ["oleniy", "worker"]
     volumes: [media-data:/media]
     healthcheck: {disable: true}
     stop_grace_period: 100m
   importer:
     <<: *backend
     networks: [private, public]
-    command: ["python", "-m", "music.importer"]
+    command: ["oleniy", "importer"]
     volumes: [media-data:/media]
     healthcheck: {disable: true}
     stop_grace_period: 10m

@@ -1,8 +1,8 @@
 # Олений Music · Flutter
 
 Основной кроссплатформенный клиент находится в [`flutter/`](flutter/README.md).
-Один Dart-код обслуживает **Android, iOS, macOS и Windows**. Python backend и его API
-сохранены. Исходный Kotlin-клиент в `android/` оставлен для сравнения и работы со
+Один Dart-код обслуживает **Android, iOS, macOS и Windows**. Бэкенд переписан на Go с сохранением API клиентов.
+Структура и команды сервера описаны в [`backend/README.md`](backend/README.md). Исходный Kotlin-клиент в `android/` оставлен для сравнения и работы со
 старой библиотекой; Flutter использует собственное хранилище.
 
 ```sh
@@ -404,7 +404,7 @@ Port-forward с `0.0.0.0` — только в доверенной сети.
 ### Существующий многоузловой кластер
 
 1. Собрать backend image и отправить в свой registry.
-2. Заменить `oleniy-penis-backend:0.2.0` на свой образ через kustomize `images`.
+2. Заменить `oleniy-music-backend:go` на свой образ через kustomize `images`.
 3. В namespace `oleniy-music` создать Secret `music-secrets`:
 
    ```bash
@@ -420,7 +420,7 @@ Port-forward с `0.0.0.0` — только в доверенной сети.
    `nginx.ingress.kubernetes.io/proxy-body-size: "0"`,
    а таймауты `proxy-read-timeout` / `proxy-send-timeout` — `600`.
 
-В комплекте StatefulSet MySQL, persistent volumes, schema-init-v2 Job,
+В комплекте StatefulSet MySQL, persistent volumes, schema-init-go-v1 Job,
 readiness/liveness probes, resource requests/limits, non-root контейнеры
 и NetworkPolicy. Политики работают только с CNI, который их поддерживает.
 Для production ещё нужны резервные копии MySQL/аудио, мониторинг, HA БД,
@@ -466,9 +466,10 @@ bash scripts/build-apk.sh
 не меняя исходники других проектов.
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -c backend/constraints.txt -r backend/requirements-dev.txt
-.venv/bin/python -m pytest backend/tests -q
+cd backend
+go test ./...
+go vet ./...
+cd ..
 python3 scripts/check-room-migration.py
 ```
 
@@ -479,19 +480,18 @@ python3 scripts/check-room-migration.py
 Проверка старого Audius-клиента остаётся доступна через `OLENIY_LIVE_CATALOG=1`.
 
 Для интеграционного аудиотеста нужны `ffmpeg` и `ffprobe`.
-Тесты запускают сервисы in-process на временной SQLite **только как test fixture**.
-Production-конфигурация использует MySQL, не SQLite. Проверяются изоляция
-пользователей, сеансы, поиск, избранное, 601 трек, очередь и HTTP Range;
-интеграционный тест реально кодирует WAV → Opus и получает его через stream API.
-Также компилируются MySQL DDL/`SKIP LOCKED`, проверяются манифесты.
-Это не заменяет проверку конкурентных worker на настоящем MySQL.
+Интеграционные тесты Go работают с настоящей MySQL (переменная `TEST_DATABASE_URL`).
+Проверяются API клиентов, изоляция пользователей, сессии, поиск и пагинация,
+избранное, ZIP/Яндекс, очереди, HTTP Range и реальная конвертация WAV → Opus.
+Команды запуска приведены в `backend/README.md`.
 
 Статус проведённых проверок: `VERIFICATION.md`.
 
 ## Структура
 
-`android/` — APK-клиент; `backend/music/` — сервисы;
-`backend/tests/` — тесты; `gateway/` — NGINX;
+`flutter/` — основной клиент; `android/` — исходный APK-клиент;
+`backend/cmd/` — Go CLI; `backend/internal/` — серверные пакеты;
+`backend/migrations/` — SQL-схема; `gateway/` — NGINX;
 `k8s/base`, `k8s/dev` — Kubernetes; `scripts/` — сборка и запуск.
 Демо-аудио сгенерировано `scripts/generate-demo.py`, передано в общественное
 достояние по CC0; это не чужие коммерческие записи.

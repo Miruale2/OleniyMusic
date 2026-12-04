@@ -67,3 +67,7 @@ google-services.json
 **/Pods/
 **/ephemeral/
 **/.symlinks/
+
+# Go server build output
+/backend/oleniy
+/backend/coverage.out

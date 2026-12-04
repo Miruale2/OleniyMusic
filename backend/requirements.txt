@@ -1,8 +1,0 @@
-fastapi==0.165.0
-uvicorn==0.55.0
-SQLAlchemy==2.1.9
-PyMySQL[rsa]==1.2.4
-python-multipart==0.0.34
-yandex-music==3.2.1
-mutagen==1.47.0
-cryptography==51.0.0
