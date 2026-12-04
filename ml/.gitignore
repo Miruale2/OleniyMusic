@@ -1,0 +1,5 @@
+data/
+artifacts/
+*.npz
+*.partial
+__pycache__/

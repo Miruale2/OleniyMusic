@@ -1,5 +1,15 @@
 # Android APK → GitHub Releases
 
+## Модель рекомендаций для следующей версии
+
+`ml/Oleniy_Micro_Recommendations.ipynb` — запускаемый Colab notebook для
+research baseline. Он обучает маленький CPU NumPy-ранжировщик на публичном
+Last.fm HetRec 2011, сохраняет `.npz` веса/словарь/метрики/model card и
+сравнивает neural с random/popularity на одинаковых candidate pools.
+Текущая версия приложения и релиз 1.3.6 от этой модели не зависят.
+Нельзя считать notebook «обученным в Colab» до фактического запуска Run all
+в Colab; локальный trainer уже проверен на том же архиве.
+
 ## Windows и Linux
 
 `.github/workflows/desktop-release.yml` собирает Windows x64 на Windows
