@@ -12,7 +12,7 @@ security = {
 for name in ["auth", "catalog", "ingest", "stream", "worker", "importer"]:
     worker = name in ["worker", "importer"]
     container = {
-        "name": name, "image": "oleniy-music-backend:go", "imagePullPolicy": "IfNotPresent",
+        "name": name, "image": "oleniy-music-backend:go-postgres", "imagePullPolicy": "IfNotPresent",
         "command": ["oleniy", name],
         "env": [
             {"name": "DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "music-secrets", "key": "DATABASE_URL"}}},

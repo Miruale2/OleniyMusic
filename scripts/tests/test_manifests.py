@@ -18,17 +18,17 @@ def test_kubernetes_resources():
         for container in pod["containers"]:
             assert container["resources"]["limits"]
             assert container["securityContext"]["allowPrivilegeEscalation"] is False
-    assert any(item["kind"] == "StatefulSet" and item["metadata"]["name"] == "mysql" for item in resources)
+    assert any(item["kind"] == "StatefulSet" and item["metadata"]["name"] == "postgres" for item in resources)
     assert any(item["kind"] == "Job" for item in resources)
     assert any(item["kind"] == "NetworkPolicy" for item in resources)
 
 
 def test_compose_architecture_and_private_database():
     compose = yaml.safe_load((ROOT / "compose.yaml").read_text())
-    assert set(compose["services"]) == {"mysql", "init", "auth", "catalog", "ingest", "worker", "importer", "stream", "gateway"}
-    assert "ports" not in compose["services"]["mysql"]
+    assert set(compose["services"]) == {"postgres", "init", "auth", "catalog", "ingest", "worker", "importer", "stream", "gateway"}
+    assert "ports" not in compose["services"]["postgres"]
     assert compose["networks"]["private"]["internal"] is True
-    assert compose["services"]["mysql"]["image"].startswith("mysql:8.4")
+    assert compose["services"]["postgres"]["image"].startswith("postgres:17-alpine")
 
 
 def test_android_name_and_foreground_player():

@@ -166,7 +166,7 @@ APK: `~/Downloads/Oleniy-Penis-0.6.0.apk`. Проверки: `VERIFICATION.md`.
   Встроенного торрент-скачивания нет; результат по конкретному треку не обещается.
   Используйте источники, на скачивание которых у вас есть права.
 - Room обновляется **1→2→3 без сброса библиотеки**. Существующие плейлисты,
-  лайки и пути сохраняются. Серверная MySQL/Kubernetes-архитектура сохранена.
+  лайки и пути сохраняются. Серверная PostgreSQL/Kubernetes-архитектура сохранена.
 
 APK: `~/Downloads/Oleniy-Penis-0.5.0.apk`. Это debug-сборка MVP.
 Подробности реально выполненных проверок и ограничения — `VERIFICATION.md`.
@@ -250,7 +250,7 @@ Media3 обеспечивает воспроизведение, WorkManager — 
 1. Поднять обновлённый бэкенд, повторно выполнить `python3 scripts/configure.py`:
    он добавит `IMPORT_KEY` для шифрования временных OAuth-данных.
 2. В Kubernetes обновить Secret командой `configure.py --k8s`, применить
-   манифесты с образом `0.2.0` и новым Job `schema-init-v2`.
+   манифесты с образом `oleniy-music-backend:go-postgres` и Job `schema-init-postgres-v1`.
 3. В приложении войти на свой сервер. **Библиотека → + → Яндекс Музыка → Подключить Яндекс**.
 4. Открыть страницу Яндекса, ввести код, вернуться в приложение.
 5. Импортируются «Мне нравится» и, при включённом переключателе, свои плейлисты.
@@ -279,7 +279,7 @@ Media3 обеспечивает воспроизведение, WorkManager — 
 - Асинхронное серверное сжатие в **Opus VBR** через FFmpeg/libopus.
 - Личная библиотека с пагинацией, без ограничения в 100/200 треков на всю библиотеку.
 - HTTP Range/HEAD/If-Range для перемотки по сети.
-- MySQL 8.4, Docker Compose и Kubernetes/kustomize-манифесты.
+- PostgreSQL 17, Docker Compose и Kubernetes/kustomize-манифесты.
 
 ## Установка APK
 
@@ -303,8 +303,9 @@ docker compose up --build -d
 docker compose ps
 ```
 
-`configure.py` один раз создаёт `.env` с случайными паролями MySQL и правами `600`.
-Пароли не нужно вводить в APK. MySQL не публикуется на порту хоста.
+`configure.py` один раз создаёт `.env` с случайными паролями PostgreSQL и правами `600`.
+Пароли не нужно вводить в APK. PostgreSQL не публикуется на порту хоста.
+При обновлении с MySQL сначала выполните [перенос данных](backend/README.md#перенос-данных-из-mysql).
 
 В APK нажать **⚙ → Сервер и аккаунт**:
 
@@ -343,19 +344,19 @@ Android APK
 NGINX API gateway
     ├── auth     ─── регистрация, scrypt, opaque sessions ───┐
     ├── catalog  ─── поиск, библиотека, избранное ──────────┤
-    ├── ingest   ─── потоковая загрузка ─── media PVC      ├── MySQL 8.4
+    ├── ingest   ─── потоковая загрузка ─── media PVC      ├── PostgreSQL 17
     └── stream   ─── HTTP Range ◀────────── media PVC      │
                                       ▲                  │
                            transcoder worker ────────────┘
                            FFmpeg → Opus VBR
 ```
 
-Шесть отдельно запускаемых и масштабируемых Python-процессов и отдельный gateway,
+Шесть отдельно запускаемых и масштабируемых Go-процессов и отдельный gateway,
 включая importer для миграции Яндекса/серверного ZIP-импорта.
-MySQL хранит пользователей, хеши паролей, хеши токенов, метаданные, избранное
+PostgreSQL хранит пользователей, хеши паролей, хеши токенов, метаданные, избранное
 и устойчивую очередь задач. **Аудио хранится на persistent volume, не BLOB в БД.**
 
-В MVP сервисы используют общую схему одного MySQL, что упрощает согласованность
+В MVP сервисы используют общую схему одного PostgreSQL, что упрощает согласованность
 и запуск. Это осознанное упрощение, не полная изоляция БД каждого сервиса.
 В production следующий шаг — отдельные схемы/права и контракты событий.
 Redis/Kafka для минимальной версии не требуются.
@@ -404,7 +405,7 @@ Port-forward с `0.0.0.0` — только в доверенной сети.
 ### Существующий многоузловой кластер
 
 1. Собрать backend image и отправить в свой registry.
-2. Заменить `oleniy-music-backend:go` на свой образ через kustomize `images`.
+2. Заменить `oleniy-music-backend:go-postgres` на свой образ через kustomize `images`.
 3. В namespace `oleniy-music` создать Secret `music-secrets`:
 
    ```bash
@@ -413,17 +414,17 @@ Port-forward с `0.0.0.0` — только в доверенной сети.
    ```
 
 4. Настроить StorageClass: базовый media PVC требует **RWX** (например, NFS/CSI);
-   MySQL использует RWO. Без подходящего storage provisioner PVC останутся Pending.
+   PostgreSQL использует RWO. Без подходящего storage provisioner PVC останутся Pending.
 5. Применить `kubectl apply -k k8s/base`.
 6. Создать TLS Ingress на Service `gateway:8080` и настроить домен.
    Для ingress-nginx разрешить размер загрузки:
    `nginx.ingress.kubernetes.io/proxy-body-size: "0"`,
    а таймауты `proxy-read-timeout` / `proxy-send-timeout` — `600`.
 
-В комплекте StatefulSet MySQL, persistent volumes, schema-init-go-v1 Job,
+В комплекте StatefulSet PostgreSQL, persistent volumes, schema-init-postgres-v1 Job,
 readiness/liveness probes, resource requests/limits, non-root контейнеры
 и NetworkPolicy. Политики работают только с CNI, который их поддерживает.
-Для production ещё нужны резервные копии MySQL/аудио, мониторинг, HA БД,
+Для production ещё нужны резервные копии PostgreSQL/аудио, мониторинг, HA БД,
 лимиты/квоты пользователей, аудит зависимостей, обновления образов и ingress/TLS.
 Эти production-компоненты не имитируются заглушками.
 
@@ -480,7 +481,7 @@ python3 scripts/check-room-migration.py
 Проверка старого Audius-клиента остаётся доступна через `OLENIY_LIVE_CATALOG=1`.
 
 Для интеграционного аудиотеста нужны `ffmpeg` и `ffprobe`.
-Интеграционные тесты Go работают с настоящей MySQL (переменная `TEST_DATABASE_URL`).
+Интеграционные тесты Go работают с настоящей PostgreSQL (переменная `TEST_DATABASE_URL`).
 Проверяются API клиентов, изоляция пользователей, сессии, поиск и пагинация,
 избранное, ZIP/Яндекс, очереди, HTTP Range и реальная конвертация WAV → Opus.
 Команды запуска приведены в `backend/README.md`.

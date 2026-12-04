@@ -54,23 +54,23 @@ spec:
   egress:
     - to:
         - podSelector:
-            matchLabels: {app: mysql}
-      ports: [{protocol: TCP, port: 3306}]
+            matchLabels: {app: postgres}
+      ports: [{protocol: TCP, port: 5432}]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: mysql
+  name: postgres
 spec:
   podSelector:
-    matchLabels: {app: mysql}
+    matchLabels: {app: postgres}
   policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
             matchExpressions:
               - {key: app, operator: In, values: [auth, catalog, ingest, stream, worker, importer, schema-init]}
-      ports: [{protocol: TCP, port: 3306}]
+      ports: [{protocol: TCP, port: 5432}]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -84,8 +84,8 @@ spec:
   egress:
     - to:
         - podSelector:
-            matchLabels: {app: mysql}
-      ports: [{protocol: TCP, port: 3306}]
+            matchLabels: {app: postgres}
+      ports: [{protocol: TCP, port: 5432}]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

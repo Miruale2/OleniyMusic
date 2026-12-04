@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"time"
 
@@ -20,10 +21,10 @@ func ScanTrack(r Scanner) (domain.Track, error) {
 	return t, err
 }
 func (s *Store) OwnedTrack(ctx context.Context, id, owner string) (domain.Track, error) {
-	return ScanTrack(s.DB.QueryRowContext(ctx, "SELECT "+TrackColumns+" FROM tracks t WHERE t.id=? AND t.owner_id=?", id, owner))
+	return ScanTrack(s.DB.QueryRowContext(ctx, "SELECT "+TrackColumns+" FROM tracks t WHERE t.id=$1 AND t.owner_id=$2", id, owner))
 }
 func InsertTrack(ctx context.Context, tx *sql.Tx, t domain.Track) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO tracks(id,owner_id,title,artist,album,status,bitrate,duration_ms,original_bytes,encoded_bytes,attempts,error,created_at) VALUES(?,?,?,?,?,?,?,0,?,0,0,'',?)`, t.ID, t.OwnerID, t.Title, t.Artist, t.Album, t.Status, t.Bitrate, t.OriginalBytes, time.Now().UTC())
+	_, err := tx.ExecContext(ctx, `INSERT INTO tracks(id,owner_id,title,artist,album,status,bitrate,duration_ms,original_bytes,encoded_bytes,attempts,error,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,0,$8,0,0,'',$9)`, t.ID, t.OwnerID, t.Title, t.Artist, t.Album, t.Status, t.Bitrate, t.OriginalBytes, time.Now().UTC())
 	return err
 }
 func (s *Store) CreateTrack(ctx context.Context, t domain.Track) error {
@@ -38,11 +39,11 @@ func (s *Store) CreateTrack(ctx context.Context, t domain.Track) error {
 	return tx.Commit()
 }
 func (s *Store) Tracks(ctx context.Context, owner, q, playlist string, favorites bool, limit, offset int) ([]domain.Track, int, error) {
-	where := " WHERE t.owner_id=?"
+	where := " WHERE t.owner_id=$1"
 	args := []any{owner}
 	if q = strings.TrimSpace(q); q != "" {
 		escaped := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(q)
-		where += " AND (LOWER(t.title) LIKE LOWER(?) ESCAPE '!' OR LOWER(t.artist) LIKE LOWER(?) ESCAPE '!')"
+		where += fmt.Sprintf(" AND (LOWER(t.title) LIKE LOWER($%d) ESCAPE '!' OR LOWER(t.artist) LIKE LOWER($%d) ESCAPE '!')", len(args)+1, len(args)+2)
 		args = append(args, "%"+escaped+"%", "%"+escaped+"%")
 	}
 	if favorites {
@@ -52,7 +53,7 @@ func (s *Store) Tracks(ctx context.Context, owner, q, playlist string, favorites
 	order := " ORDER BY t.created_at DESC,t.id"
 	if playlist != "" {
 		from += " JOIN playlist_items pi ON pi.track_id=t.id"
-		where += " AND pi.playlist_id=?"
+		where += fmt.Sprintf(" AND pi.playlist_id=$%d", len(args)+1)
 		args = append(args, playlist)
 		order = " ORDER BY pi.position,t.id"
 	}
@@ -60,7 +61,7 @@ func (s *Store) Tracks(ctx context.Context, owner, q, playlist string, favorites
 	if err := s.DB.QueryRowContext(ctx, "SELECT COUNT(*)"+from+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.DB.QueryContext(ctx, "SELECT "+TrackColumns+from+where+order+" LIMIT ? OFFSET ?", append(args, limit, offset)...)
+	rows, err := s.DB.QueryContext(ctx, "SELECT "+TrackColumns+from+where+order+fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2), append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -78,7 +79,7 @@ func (s *Store) Tracks(ctx context.Context, owner, q, playlist string, favorites
 	if err != nil {
 		return nil, 0, err
 	}
-	liked, err := s.DB.QueryContext(ctx, "SELECT track_id FROM favorites WHERE user_id=?", owner)
+	liked, err := s.DB.QueryContext(ctx, "SELECT track_id FROM favorites WHERE user_id=$1", owner)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -98,14 +99,14 @@ func (s *Store) Tracks(ctx context.Context, owner, q, playlist string, favorites
 }
 func (s *Store) PlaylistFor(ctx context.Context, owner, title, source string) (string, error) {
 	id := domain.ID()
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO playlists(id,owner_id,title,source_key,created_at) VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id`, id, owner, domain.Clip(title, 200), source, time.Now().UTC())
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO playlists(id,owner_id,title,source_key,created_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, id, owner, domain.Clip(title, 200), source, time.Now().UTC())
 	if err != nil {
 		return "", err
 	}
-	err = s.DB.QueryRowContext(ctx, "SELECT id FROM playlists WHERE owner_id=? AND source_key=?", owner, source).Scan(&id)
+	err = s.DB.QueryRowContext(ctx, "SELECT id FROM playlists WHERE owner_id=$1 AND source_key=$2", owner, source).Scan(&id)
 	return id, err
 }
 func (s *Store) Link(ctx context.Context, playlist, track string, position int) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO playlist_items(playlist_id,track_id,position) VALUES(?,?,?) ON DUPLICATE KEY UPDATE track_id=track_id`, playlist, track, position)
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO playlist_items(playlist_id,track_id,position) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, playlist, track, position)
 	return err
 }

@@ -29,10 +29,10 @@ func (s *Server) createSession(r *http.Request, u domain.User, tx *sql.Tx) (any,
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(r.Context(), "DELETE FROM auth_sessions WHERE expires_at<=?", time.Now().UTC()); err != nil {
+	if _, err = tx.ExecContext(r.Context(), "DELETE FROM auth_sessions WHERE expires_at<=$1", time.Now().UTC()); err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(r.Context(), "INSERT INTO auth_sessions(digest,user_id,expires_at) VALUES(?,?,?)", security.Digest(token), u.ID, time.Now().UTC().Add(7*24*time.Hour)); err != nil {
+	if _, err = tx.ExecContext(r.Context(), "INSERT INTO auth_sessions(digest,user_id,expires_at) VALUES($1,$2,$3)", security.Digest(token), u.ID, time.Now().UTC().Add(7*24*time.Hour)); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -58,7 +58,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ domain.User)
 		return err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(r.Context(), "INSERT INTO users(id,email,display_name,password_hash,created_at) VALUES(?,?,?,?,?)", u.ID, u.Email, u.DisplayName, u.PasswordHash, time.Now().UTC())
+	_, err = tx.ExecContext(r.Context(), "INSERT INTO users(id,email,display_name,password_hash,created_at) VALUES($1,$2,$3,$4,$5)", u.ID, u.Email, u.DisplayName, u.PasswordHash, time.Now().UTC())
 	if store.Duplicate(err) {
 		return problem(409, "Этот email уже зарегистрирован")
 	}
@@ -81,7 +81,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ domain.User) er
 		return problem(422, "Проверьте email и пароль")
 	}
 	var u domain.User
-	err := s.Store.DB.QueryRowContext(r.Context(), "SELECT id,email,display_name,password_hash FROM users WHERE email=?", strings.ToLower(strings.TrimSpace(c.Email))).Scan(&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash)
+	err := s.Store.DB.QueryRowContext(r.Context(), "SELECT id,email,display_name,password_hash FROM users WHERE email=$1", strings.ToLower(strings.TrimSpace(c.Email))).Scan(&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash)
 	missing := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !missing {
 		return err
@@ -112,7 +112,7 @@ func (s *Server) me(w http.ResponseWriter, _ *http.Request, u domain.User) error
 }
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ domain.User) error {
 	token := strings.SplitN(r.Header.Get("Authorization"), " ", 2)[1]
-	if _, err := s.Store.DB.ExecContext(r.Context(), "DELETE FROM auth_sessions WHERE digest=?", security.Digest(token)); err != nil {
+	if _, err := s.Store.DB.ExecContext(r.Context(), "DELETE FROM auth_sessions WHERE digest=$1", security.Digest(token)); err != nil {
 		return err
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})

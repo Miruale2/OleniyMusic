@@ -80,7 +80,7 @@ func setup(t *testing.T, s *store.Store) *fixture {
 	f.owner = account.User.ID
 	f.token = account.Token
 	t.Cleanup(func() {
-		_, err := s.DB.Exec("DELETE FROM users WHERE id=?", f.owner)
+		_, err := s.DB.Exec("DELETE FROM users WHERE id=$1", f.owner)
 		if err != nil {
 			t.Error(err)
 		}
@@ -167,17 +167,17 @@ func TestCompatibility(t *testing.T) {
 			t.Fatal("password leaked")
 		}
 		var digest string
-		must(t, s.DB.QueryRow("SELECT digest FROM auth_sessions WHERE user_id=?", f.owner).Scan(&digest))
+		must(t, s.DB.QueryRow("SELECT digest FROM auth_sessions WHERE user_id=$1", f.owner).Scan(&digest))
 		if digest != security.Digest(f.token) {
 			t.Fatal("unhashed token")
 		}
 		var email string
-		must(t, s.DB.QueryRow("SELECT email FROM users WHERE id=?", f.owner).Scan(&email))
+		must(t, s.DB.QueryRow("SELECT email FROM users WHERE id=$1", f.owner).Scan(&email))
 		f.request("POST", "/api/auth/register", map[string]string{"email": strings.ToUpper(email), "password": "music-password-123", "display_name": "Другой"}, false, 409)
 		f.request("POST", "/api/auth/register", map[string]string{"email": "invalid", "password": "x", "display_name": " "}, false, 422)
 		f.request("POST", "/api/auth/login", map[string]string{"email": email, "password": "wrong-password"}, false, 401)
 		f.request("POST", "/api/auth/login", map[string]string{"email": email, "password": "music-password-123"}, false, 200)
-		_, err = s.DB.Exec("UPDATE users SET password_hash=? WHERE id=?", "AAECAwQFBgcICQoLDA0OD2F85MDH0ZOYC/13niHEILpdUPCArI+hz8cMbWP/ynJU", f.owner)
+		_, err = s.DB.Exec("UPDATE users SET password_hash=$1 WHERE id=$2", "AAECAwQFBgcICQoLDA0OD2F85MDH0ZOYC/13niHEILpdUPCArI+hz8cMbWP/ynJU", f.owner)
 		must(t, err)
 		f.request("POST", "/api/auth/login", map[string]string{"email": email, "password": "legacy-password"}, false, 200)
 		f.request("GET", "/api/catalog/tracks", nil, false, 401)
@@ -186,7 +186,7 @@ func TestCompatibility(t *testing.T) {
 	})
 	t.Run("expired_session", func(t *testing.T) {
 		f := setup(t, s)
-		_, err := s.DB.Exec("UPDATE auth_sessions SET expires_at=? WHERE user_id=?", time.Now().UTC().Add(-time.Hour), f.owner)
+		_, err := s.DB.Exec("UPDATE auth_sessions SET expires_at=$1 WHERE user_id=$2", time.Now().UTC().Add(-time.Hour), f.owner)
 		must(t, err)
 		f.request("GET", "/api/auth/me", nil, true, 401)
 	})
@@ -326,9 +326,9 @@ func TestCompatibility(t *testing.T) {
 		a := f.track("recover", "processing")
 		b := f.track("exhausted", "processing")
 		past := time.Now().UTC().Add(-time.Hour)
-		_, err := s.DB.Exec("UPDATE tracks SET lease_until=?,attempts=1 WHERE id=?", past, a.ID)
+		_, err := s.DB.Exec("UPDATE tracks SET lease_until=$1,attempts=1 WHERE id=$2", past, a.ID)
 		must(t, err)
-		_, err = s.DB.Exec("UPDATE tracks SET lease_until=?,attempts=3 WHERE id=?", past, b.ID)
+		_, err = s.DB.Exec("UPDATE tracks SET lease_until=$1,attempts=3 WHERE id=$2", past, b.ID)
 		must(t, err)
 		var wg sync.WaitGroup
 		results := make(chan string, 2)

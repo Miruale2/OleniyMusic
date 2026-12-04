@@ -1,11 +1,11 @@
 name: oleniy-penis
 x-backend: &backend
-  image: oleniy-music-backend:go
+  image: oleniy-music-backend:go-postgres
   build:
     context: .
     dockerfile: backend/Dockerfile
   environment:
-    DATABASE_URL: mysql+pymysql://music:${MYSQL_PASSWORD:?Run scripts/configure.py first}@mysql:3306/music?charset=utf8mb4
+    DATABASE_URL: postgresql://music:${POSTGRES_PASSWORD:?Run scripts/configure.py first}@postgres:5432/music?sslmode=disable
     MEDIA_ROOT: /media
     IMPORT_KEY: ${IMPORT_KEY:?Run scripts/configure.py again}
   restart: unless-stopped
@@ -20,18 +20,17 @@ x-backend: &backend
     retries: 12
     start_period: 15s
 services:
-  mysql:
-    image: mysql:8.4
+  postgres:
+    image: postgres:17-alpine
     environment:
-      MYSQL_DATABASE: music
-      MYSQL_USER: music
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Run scripts/configure.py first}
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run scripts/configure.py first}
-    volumes: [mysql-data:/var/lib/mysql]
+      POSTGRES_DB: music
+      POSTGRES_USER: music
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/configure.py first}
+    volumes: [postgres-data:/var/lib/postgresql/data]
     networks: [private]
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -u music -h 127.0.0.1 -e 'SELECT 1' music"]
+      test: ["CMD-SHELL", "pg_isready -U music -d music -h 127.0.0.1"]
       interval: 5s
       timeout: 5s
       retries: 30
@@ -40,7 +39,7 @@ services:
     command: ["oleniy", "migrate"]
     restart: "no"
     depends_on:
-      mysql: {condition: service_healthy}
+      postgres: {condition: service_healthy}
     healthcheck: {disable: true}
   auth:
     <<: *backend
@@ -83,7 +82,7 @@ services:
       stream: {condition: service_healthy}
     restart: unless-stopped
 volumes:
-  mysql-data:
+  postgres-data:
   media-data:
 networks:
   private: {internal: true}

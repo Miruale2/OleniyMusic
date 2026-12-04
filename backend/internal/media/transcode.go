@@ -91,9 +91,9 @@ func (t *Transcoder) Process(ctx context.Context, id string, bitrate int) error 
 	}
 	// DB failure leaves the source available for the durable lease retry.
 	if processErr == nil {
-		_, err = t.Store.DB.ExecContext(ctx, "UPDATE tracks SET status='ready',error='',duration_ms=?,encoded_bytes=?,lease_until=NULL WHERE id=?", int64(math.Round(duration*1000)), size, id)
+		_, err = t.Store.DB.ExecContext(ctx, "UPDATE tracks SET status='ready',error='',duration_ms=$1,encoded_bytes=$2,lease_until=NULL WHERE id=$3", int64(math.Round(duration*1000)), size, id)
 	} else {
-		_, err = t.Store.DB.ExecContext(ctx, "UPDATE tracks SET status='failed',error='Не удалось декодировать аудио. Попробуйте другой исходный файл.',lease_until=NULL WHERE id=?", id)
+		_, err = t.Store.DB.ExecContext(ctx, "UPDATE tracks SET status='failed',error='Не удалось декодировать аудио. Попробуйте другой исходный файл.',lease_until=NULL WHERE id=$1", id)
 	}
 	if err == nil {
 		os.Remove(source)

@@ -4,90 +4,66 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"net"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/Miruale2/OleniyMusic/backend/migrations"
-	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 type Store struct{ DB *sql.DB }
 
-// Open accepts the original SQLAlchemy URL as well as native Go MySQL DSNs.
 func Open(raw string) (*Store, error) {
-	dsn := raw
-	if strings.HasPrefix(raw, "mysql://") || strings.HasPrefix(raw, "mysql+pymysql://") {
-		u, err := url.Parse(raw)
-		if err != nil || u.User == nil || u.Hostname() == "" {
-			return nil, errors.New("invalid DATABASE_URL")
-		}
-		c := mysql.NewConfig()
-		c.User = u.User.Username()
-		c.Passwd, _ = u.User.Password()
-		port := u.Port()
-		if port == "" {
-			port = "3306"
-		}
-		c.Net = "tcp"
-		c.Addr = net.JoinHostPort(u.Hostname(), port)
-		c.DBName = strings.TrimPrefix(u.Path, "/")
-		c.ParseTime = true
-		c.Loc = time.UTC
-		c.Params = map[string]string{"charset": "utf8mb4"}
-		dsn = c.FormatDSN()
+	if !strings.HasPrefix(raw, "postgres://") && !strings.HasPrefix(raw, "postgresql://") {
+		return nil, errors.New("DATABASE_URL must use postgres:// or postgresql://")
 	}
-	c, err := mysql.ParseDSN(dsn)
+	cfg, err := pgx.ParseConfig(raw)
 	if err != nil {
-		return nil, errors.New("invalid DATABASE_URL")
+		return nil, errors.New("invalid PostgreSQL DATABASE_URL")
 	}
-	c.ParseTime = true
-	c.Loc = time.UTC
-	c.Timeout = 10 * time.Second
-	c.ReadTimeout = 30 * time.Second
-	c.WriteTimeout = 30 * time.Second
-	db, err := sql.Open("mysql", c.FormatDSN())
-	if err != nil {
-		return nil, err
-	}
+	cfg.ConnectTimeout = 10 * time.Second
+	cfg.RuntimeParams["timezone"] = "UTC"
+	cfg.RuntimeParams["statement_timeout"] = "30000"
+	db := stdlib.OpenDB(*cfg)
 	db.SetMaxOpenConns(20)
 	db.SetMaxIdleConns(5)
 	db.SetConnMaxLifetime(3 * time.Minute)
 	return &Store{DB: db}, nil
 }
-
-func Duplicate(err error) bool {
-	var e *mysql.MySQLError
-	return errors.As(err, &e) && e.Number == 1062
-}
-
+func Duplicate(err error) bool { var e *pgconn.PgError; return errors.As(err, &e) && e.Code == "23505" }
 func (s *Store) Migrate(ctx context.Context) error {
-	// A named lock serializes schema initialization across replicas. DDL auto-commits in MySQL.
-	conn, err := s.DB.Conn(ctx)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
-	var locked int
-	if err = conn.QueryRowContext(ctx, "SELECT GET_LOCK('oleniy-schema',60)").Scan(&locked); err != nil {
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(726043321)"); err != nil {
 		return err
 	}
-	if locked != 1 {
-		return errors.New("schema lock unavailable")
+	if _, err = tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)"); err != nil {
+		return err
 	}
-	defer conn.ExecContext(context.Background(), "SELECT RELEASE_LOCK('oleniy-schema')")
-	for _, statement := range strings.Split(migrations.Baseline, ";") {
-		if strings.TrimSpace(statement) == "" {
-			continue
+	var applied bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=1)").Scan(&applied); err != nil {
+		return err
+	}
+	if !applied {
+		for _, statement := range strings.Split(migrations.Baseline, ";") {
+			if strings.TrimSpace(statement) == "" {
+				continue
+			}
+			if _, err = tx.ExecContext(ctx, statement); err != nil {
+				return err
+			}
 		}
-		if _, err = conn.ExecContext(ctx, statement); err != nil {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO schema_migrations(version) VALUES(1)"); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
-
 func (s *Store) Ready(ctx context.Context) error {
 	for _, q := range []string{"SELECT 1", "SELECT id FROM users LIMIT 1", "SELECT id FROM tracks LIMIT 1"} {
 		rows, err := s.DB.QueryContext(ctx, q)

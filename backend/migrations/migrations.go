@@ -1,4 +1,4 @@
-// Package migrations contains the baseline shared with the former SQLAlchemy schema.
+// Package migrations contains the PostgreSQL baseline with the original API data model.
 package migrations
 
 import _ "embed"

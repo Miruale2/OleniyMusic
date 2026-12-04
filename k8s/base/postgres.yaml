@@ -1,54 +1,56 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: mysql
+  name: postgres
 spec:
   clusterIP: None
-  selector: {app: mysql}
+  selector: {app: postgres}
   ports:
-    - name: mysql
-      port: 3306
+    - name: postgres
+      port: 5432
 ---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: mysql
+  name: postgres
 spec:
-  serviceName: mysql
+  serviceName: postgres
   replicas: 1
   selector:
-    matchLabels: {app: mysql}
+    matchLabels: {app: postgres}
   template:
     metadata:
-      labels: {app: mysql}
+      labels: {app: postgres}
     spec:
-      securityContext: {runAsUser: 999, runAsGroup: 999, fsGroup: 999}
+      securityContext: {runAsUser: 70, runAsGroup: 70, fsGroup: 70}
       containers:
-        - name: mysql
-          image: mysql:8.4
-          args: ["--max-connections=150", "--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+        - name: postgres
+          image: postgres:17-alpine
+          args: ["-c", "max_connections=150"]
           env:
-            - {name: MYSQL_DATABASE, value: music}
-            - {name: MYSQL_USER, value: music}
-          envFrom:
-            - secretRef: {name: music-secrets}
-          ports: [{containerPort: 3306, name: mysql}]
+            - {name: POSTGRES_DB, value: music}
+            - {name: POSTGRES_USER, value: music}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: music-secrets, key: POSTGRES_PASSWORD}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports: [{containerPort: 5432, name: postgres}]
           resources:
             requests: {cpu: 250m, memory: 512Mi}
             limits: {cpu: "2", memory: 1536Mi}
           startupProbe:
             exec:
-              command: ["sh", "-c", "MYSQL_PWD=$MYSQL_PASSWORD mysql -u music -h 127.0.0.1 -e 'SELECT 1' music"]
+              command: ["sh", "-c", "pg_isready -U music -d music -h 127.0.0.1"]
             periodSeconds: 5
             failureThreshold: 60
           readinessProbe:
             exec:
-              command: ["sh", "-c", "MYSQL_PWD=$MYSQL_PASSWORD mysql -u music -h 127.0.0.1 -e 'SELECT 1' music"]
+              command: ["sh", "-c", "pg_isready -U music -d music -h 127.0.0.1"]
             periodSeconds: 10
           volumeMounts:
-            - {name: mysql-data, mountPath: /var/lib/mysql}
+            - {name: postgres-data, mountPath: /var/lib/postgresql/data}
   volumeClaimTemplates:
-    - metadata: {name: mysql-data}
+    - metadata: {name: postgres-data}
       spec:
         accessModes: [ReadWriteOnce]
         resources:
@@ -57,7 +59,7 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: schema-init-go-v1
+  name: schema-init-postgres-v1
 spec:
   backoffLimit: 6
   template:
@@ -68,7 +70,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001}
       containers:
         - name: schema
-          image: oleniy-music-backend:go
+          image: oleniy-music-backend:go-postgres
           imagePullPolicy: IfNotPresent
           command: ["oleniy", "migrate"]
           env:

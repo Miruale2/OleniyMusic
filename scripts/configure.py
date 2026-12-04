@@ -16,11 +16,15 @@ destination = root / ".env"
 if not destination.exists():
     descriptor = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     with os.fdopen(descriptor, "w") as output:
-        output.write("MYSQL_ROOT_PASSWORD=" + secrets.token_urlsafe(32) + "\n")
-        output.write("MYSQL_PASSWORD=" + secrets.token_urlsafe(32) + "\n")
-    print("Created .env with random passwords (mode 600).", file=sys.stderr)
+        output.write("POSTGRES_PASSWORD=" + secrets.token_urlsafe(32) + "\n")
+    print("Created .env with a random PostgreSQL password (mode 600).", file=sys.stderr)
 values = dict(line.strip().split("=", 1) for line in destination.read_text().splitlines()
               if line.strip() and not line.startswith("#"))
+if "POSTGRES_PASSWORD" not in values:
+    values["POSTGRES_PASSWORD"] = secrets.token_urlsafe(32)
+    with destination.open("a") as output:
+        output.write("\nPOSTGRES_PASSWORD=" + values["POSTGRES_PASSWORD"] + "\n")
+    print("Added PostgreSQL password; existing MySQL settings preserved.", file=sys.stderr)
 if "IMPORT_KEY" not in values:
     values["IMPORT_KEY"] = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
     with destination.open("a") as output:
@@ -32,9 +36,8 @@ if args.k8s:
         "metadata": {"name": "music-secrets", "namespace": "oleniy-music"},
         "type": "Opaque",
         "stringData": {
-            "MYSQL_ROOT_PASSWORD": values["MYSQL_ROOT_PASSWORD"],
-            "MYSQL_PASSWORD": values["MYSQL_PASSWORD"],
+            "POSTGRES_PASSWORD": values["POSTGRES_PASSWORD"],
             "IMPORT_KEY": values["IMPORT_KEY"],
-            "DATABASE_URL": f'mysql+pymysql://music:{values["MYSQL_PASSWORD"]}@mysql:3306/music?charset=utf8mb4',
+            "DATABASE_URL": f'postgresql://music:{values["POSTGRES_PASSWORD"]}@postgres:5432/music?sslmode=disable',
         },
     }))

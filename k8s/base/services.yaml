@@ -35,7 +35,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
       - name: auth
-        image: oleniy-music-backend:go
+        image: oleniy-music-backend:go-postgres
         imagePullPolicy: IfNotPresent
         command:
         - oleniy
@@ -118,7 +118,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
       - name: catalog
-        image: oleniy-music-backend:go
+        image: oleniy-music-backend:go-postgres
         imagePullPolicy: IfNotPresent
         command:
         - oleniy
@@ -201,7 +201,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
       - name: ingest
-        image: oleniy-music-backend:go
+        image: oleniy-music-backend:go-postgres
         imagePullPolicy: IfNotPresent
         command:
         - oleniy
@@ -295,7 +295,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
       - name: stream
-        image: oleniy-music-backend:go
+        image: oleniy-music-backend:go-postgres
         imagePullPolicy: IfNotPresent
         command:
         - oleniy
@@ -372,7 +372,7 @@ spec:
       terminationGracePeriodSeconds: 6000
       containers:
       - name: worker
-        image: oleniy-music-backend:go
+        image: oleniy-music-backend:go-postgres
         imagePullPolicy: IfNotPresent
         command:
         - oleniy
@@ -435,7 +435,7 @@ spec:
       terminationGracePeriodSeconds: 6000
       containers:
       - name: importer
-        image: oleniy-music-backend:go
+        image: oleniy-music-backend:go-postgres
         imagePullPolicy: IfNotPresent
         command:
         - oleniy

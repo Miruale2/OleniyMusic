@@ -3,7 +3,7 @@ kind: Kustomization
 namespace: oleniy-music
 resources:
   - namespace.yaml
-  - mysql.yaml
+  - postgres.yaml
   - storage.yaml
   - services.yaml
   - network-policy.yaml

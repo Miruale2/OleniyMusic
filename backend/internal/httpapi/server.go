@@ -89,14 +89,14 @@ func (s *Server) currentUser(r *http.Request) (domain.User, error) {
 	}
 	var expires time.Time
 	var userID string
-	err := s.Store.DB.QueryRowContext(r.Context(), "SELECT user_id,expires_at FROM auth_sessions WHERE digest=?", security.Digest(parts[1])).Scan(&userID, &expires)
+	err := s.Store.DB.QueryRowContext(r.Context(), "SELECT user_id,expires_at FROM auth_sessions WHERE digest=$1", security.Digest(parts[1])).Scan(&userID, &expires)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && !expires.After(time.Now().UTC()) {
 		return u, problem(401, "Сеанс истёк. Войдите ещё раз")
 	}
 	if err != nil {
 		return u, err
 	}
-	err = s.Store.DB.QueryRowContext(r.Context(), "SELECT id,email,display_name,password_hash FROM users WHERE id=?", userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash)
+	err = s.Store.DB.QueryRowContext(r.Context(), "SELECT id,email,display_name,password_hash FROM users WHERE id=$1", userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, problem(401, "Аккаунт не найден")
 	}
@@ -111,7 +111,7 @@ func (s *Server) Handler(service string) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
 		if s.Store.Ready(ctx) != nil {
-			respondError(w, problem(503, "MySQL недоступен"))
+			respondError(w, problem(503, "PostgreSQL недоступен"))
 			return
 		}
 		writeJSON(w, 200, map[string]string{"status": "ready"})

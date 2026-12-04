@@ -140,7 +140,7 @@ func (s *Server) archive(w http.ResponseWriter, r *http.Request, u domain.User) 
 	return nil
 }
 func (s *Server) jobs(w http.ResponseWriter, r *http.Request, u domain.User) error {
-	rows, err := s.Store.DB.QueryContext(r.Context(), "SELECT "+store.JobColumns+" FROM import_jobs WHERE owner_id=? ORDER BY created_at DESC,id LIMIT 30", u.ID)
+	rows, err := s.Store.DB.QueryContext(r.Context(), "SELECT "+store.JobColumns+" FROM import_jobs WHERE owner_id=$1 ORDER BY created_at DESC,id LIMIT 30", u.ID)
 	if err != nil {
 		return err
 	}
@@ -194,11 +194,11 @@ func (s *Server) yandexImport(w http.ResponseWriter, r *http.Request, u domain.U
 	}
 	defer tx.Rollback()
 	var owner string
-	if err = tx.QueryRowContext(r.Context(), "SELECT id FROM users WHERE id=? FOR UPDATE", u.ID).Scan(&owner); err != nil {
+	if err = tx.QueryRowContext(r.Context(), "SELECT id FROM users WHERE id=$1 FOR UPDATE", u.ID).Scan(&owner); err != nil {
 		return err
 	}
 	var count int
-	if err = tx.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM import_jobs WHERE owner_id=? AND kind='yandex' AND status IN ('waiting','queued','running')", u.ID).Scan(&count); err != nil {
+	if err = tx.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM import_jobs WHERE owner_id=$1 AND kind='yandex' AND status IN ('waiting','queued','running')", u.ID).Scan(&count); err != nil {
 		return err
 	}
 	if count > 0 {
@@ -219,7 +219,7 @@ func (s *Server) yandexImport(w http.ResponseWriter, r *http.Request, u domain.U
 	}
 	j := domain.Job{ID: domain.ID(), OwnerID: u.ID, Kind: "yandex", Status: "waiting", Payload: payload, UserCode: code.UserCode, VerificationURL: code.VerificationURL, Report: json.RawMessage("[]")}
 	now := time.Now().UTC()
-	_, err = tx.ExecContext(r.Context(), `INSERT INTO import_jobs(id,owner_id,kind,status,payload_enc,user_code,verification_url,expires_at,next_poll,total,processed,imported,skipped,attempts,message,report,created_at) VALUES(?,?,?,?,?,?,?,?,?,0,0,0,0,0,'','[]',?)`, j.ID, j.OwnerID, j.Kind, j.Status, j.Payload, j.UserCode, j.VerificationURL, now.Add(time.Duration(code.ExpiresIn)*time.Second), now, now)
+	_, err = tx.ExecContext(r.Context(), `INSERT INTO import_jobs(id,owner_id,kind,status,payload_enc,user_code,verification_url,expires_at,next_poll,total,processed,imported,skipped,attempts,message,report,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,0,0,0,0,0,'','[]',$10)`, j.ID, j.OwnerID, j.Kind, j.Status, j.Payload, j.UserCode, j.VerificationURL, now.Add(time.Duration(code.ExpiresIn)*time.Second), now, now)
 	if err != nil {
 		return err
 	}

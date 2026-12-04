@@ -63,9 +63,9 @@ func (s *Server) favorite(w http.ResponseWriter, r *http.Request, u domain.User)
 	liked := r.Method == http.MethodPut
 	var err error
 	if liked {
-		_, err = s.Store.DB.ExecContext(r.Context(), "INSERT INTO favorites(user_id,track_id) VALUES(?,?) ON DUPLICATE KEY UPDATE track_id=track_id", u.ID, id)
+		_, err = s.Store.DB.ExecContext(r.Context(), "INSERT INTO favorites(user_id,track_id) VALUES($1,$2) ON CONFLICT DO NOTHING", u.ID, id)
 	} else {
-		_, err = s.Store.DB.ExecContext(r.Context(), "DELETE FROM favorites WHERE user_id=? AND track_id=?", u.ID, id)
+		_, err = s.Store.DB.ExecContext(r.Context(), "DELETE FROM favorites WHERE user_id=$1 AND track_id=$2", u.ID, id)
 	}
 	if err != nil {
 		return err
@@ -74,7 +74,7 @@ func (s *Server) favorite(w http.ResponseWriter, r *http.Request, u domain.User)
 	return nil
 }
 func (s *Server) playlists(w http.ResponseWriter, r *http.Request, u domain.User) error {
-	rows, err := s.Store.DB.QueryContext(r.Context(), `SELECT p.id,p.title,COUNT(pi.track_id),COALESCE(p.source_key,'upload') FROM playlists p LEFT JOIN playlist_items pi ON pi.playlist_id=p.id WHERE p.owner_id=? GROUP BY p.id ORDER BY p.created_at DESC,p.id`, u.ID)
+	rows, err := s.Store.DB.QueryContext(r.Context(), `SELECT p.id,p.title,COUNT(pi.track_id),COALESCE(p.source_key,'upload') FROM playlists p LEFT JOIN playlist_items pi ON pi.playlist_id=p.id WHERE p.owner_id=$1 GROUP BY p.id ORDER BY p.created_at DESC,p.id`, u.ID)
 	if err != nil {
 		return err
 	}
@@ -106,7 +106,7 @@ func (s *Server) createPlaylist(w http.ResponseWriter, r *http.Request, u domain
 	}
 	id := domain.ID()
 	title := strings.TrimSpace(b.Title)
-	if _, err := s.Store.DB.ExecContext(r.Context(), "INSERT INTO playlists(id,owner_id,title,created_at) VALUES(?,?,?,?)", id, u.ID, title, time.Now().UTC()); err != nil {
+	if _, err := s.Store.DB.ExecContext(r.Context(), "INSERT INTO playlists(id,owner_id,title,created_at) VALUES($1,$2,$3,$4)", id, u.ID, title, time.Now().UTC()); err != nil {
 		return err
 	}
 	writeJSON(w, 201, map[string]any{"id": id, "title": title, "count": 0})
@@ -119,7 +119,7 @@ func (s *Server) playlistTracks(w http.ResponseWriter, r *http.Request, u domain
 	}
 	id := r.PathValue("playlist_id")
 	var exists int
-	err = s.Store.DB.QueryRowContext(r.Context(), "SELECT 1 FROM playlists WHERE id=? AND owner_id=?", id, u.ID).Scan(&exists)
+	err = s.Store.DB.QueryRowContext(r.Context(), "SELECT 1 FROM playlists WHERE id=$1 AND owner_id=$2", id, u.ID).Scan(&exists)
 	if errors.Is(err, sql.ErrNoRows) {
 		return problem(404, "Плейлист не найден")
 	}

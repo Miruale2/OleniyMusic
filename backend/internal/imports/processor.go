@@ -78,7 +78,7 @@ func (p *Processor) remove(id, suffix string) {
 }
 func (p *Processor) existing(ctx context.Context, j domain.Job, key string) (string, error) {
 	var id string
-	err := p.Store.DB.QueryRowContext(ctx, "SELECT track_id FROM source_tracks WHERE owner_id=? AND provider=? AND external_id=?", j.OwnerID, j.Kind, key).Scan(&id)
+	err := p.Store.DB.QueryRowContext(ctx, "SELECT track_id FROM source_tracks WHERE owner_id=$1 AND provider=$2 AND external_id=$3", j.OwnerID, j.Kind, key).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -121,7 +121,7 @@ func (p *Processor) add(ctx context.Context, j domain.Job, key, staging, title, 
 	if err = store.InsertTrack(ctx, tx, t); err != nil {
 		return "", err
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO source_tracks(owner_id,provider,external_id,track_id) VALUES(?,?,?,?)", j.OwnerID, j.Kind, key, id)
+	_, err = tx.ExecContext(ctx, "INSERT INTO source_tracks(owner_id,provider,external_id,track_id) VALUES($1,$2,$3,$4)", j.OwnerID, j.Kind, key, id)
 	if store.Duplicate(err) {
 		tx.Rollback()
 		return p.existing(ctx, j, key)
