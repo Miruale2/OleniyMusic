@@ -7,6 +7,7 @@ import struct
 import subprocess
 import uuid
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
@@ -16,7 +17,7 @@ from sqlalchemy.schema import CreateTable
 
 from music import auth, worker
 from music.common import MEDIA_ROOT
-from music.db import AuthSession, Base, Session, Track, utcnow
+from music.db import AuthSession, Base, Session, Track, engine, utcnow
 
 
 def create_track(account, **values):
@@ -200,6 +201,21 @@ def test_worker_exhausted_lease_does_not_stay_stuck(account):
     assert worker.claim() is None
     with Session() as db:
         assert db.get(Track, track.id).status == "failed"
+
+
+@pytest.mark.skipif(engine.dialect.name != "mysql", reason="row locks need real MySQL (TEST_DATABASE_URL)")
+def test_concurrent_workers_claim_each_track_once(account):
+    ids = {create_track(account, status="queued").id for _ in range(20)}
+    with ThreadPoolExecutor(8) as pool:
+        claims = [job for job in pool.map(lambda _: worker.claim(), range(40)) if job]
+    # A claim may skip a row briefly locked by another claimer; leftovers go to the next poll.
+    while job := worker.claim():
+        claims.append(job)
+    claimed = [track_id for track_id, _ in claims]
+    assert len(claimed) == len(set(claimed)) and set(claimed) == ids
+    with Session() as db:
+        rows = db.scalars(select(Track).where(Track.id.in_(ids))).all()
+        assert all(row.status == "processing" and row.attempts == 1 for row in rows)
 
 
 def test_mysql_schema_and_queue_lock_compile():

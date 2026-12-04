@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 
 temporary = tempfile.TemporaryDirectory(prefix="oleniy-tests-")
 atexit.register(temporary.cleanup)
-os.environ["DATABASE_URL"] = "sqlite:///" + str(Path(temporary.name) / "tests.db")
+# Separate variable on purpose: fixtures drop all tables, so a real DATABASE_URL must never leak in.
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or "sqlite:///" + str(Path(temporary.name) / "tests.db")
 os.environ["MEDIA_ROOT"] = str(Path(temporary.name) / "media")
 from cryptography.fernet import Fernet
 os.environ["IMPORT_KEY"] = Fernet.generate_key().decode()

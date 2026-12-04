@@ -39,6 +39,15 @@ python3 -m venv .venv
 
 The tests run every service in-process against a temporary SQLite database (`backend/tests/conftest.py` sets `DATABASE_URL`, `MEDIA_ROOT` and `IMPORT_KEY` before importing). Production uses MySQL. The audio integration test needs `ffmpeg` and `ffprobe`.
 
+To run the suite on real MySQL, set `TEST_DATABASE_URL`; the concurrent queue-claim tests run only on MySQL. Never point `TEST_DATABASE_URL` at a database whose data you need, because the fixtures drop every table. CI (`.github/workflows/backend.yml`) runs the suite on both databases.
+
+```sh
+docker run -d --rm --name oleniy-test-mysql -e MYSQL_ROOT_PASSWORD=test -e MYSQL_DATABASE=music -p 127.0.0.1:33306:3306 mysql:8.4
+TEST_DATABASE_URL='mysql+pymysql://root:test@127.0.0.1:33306/music?charset=utf8mb4' .venv/bin/python -m pytest backend/tests -q
+```
+
+On MySQL the engine uses READ COMMITTED (`music/db.py`) so concurrent `SKIP LOCKED` claims don't deadlock, and `utcnow()` drops microseconds because DATETIME rounds them up.
+
 To run the full stack: `python3 scripts/configure.py` once (it writes `.env`), then `docker compose up --build -d`. Never use `docker compose down -v`, because it deletes music and the database. For Kubernetes, use `bash scripts/deploy-kind.sh`.
 
 ### Legacy Kotlin client

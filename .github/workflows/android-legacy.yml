@@ -1,0 +1,30 @@
+name: Kotlin client (legacy)
+on:
+  push:
+    paths: ['android/**', 'scripts/check-room-migration.py', '.github/workflows/android-legacy.yml']
+  pull_request:
+    paths: ['android/**', 'scripts/check-room-migration.py', '.github/workflows/android-legacy.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: android-actions/setup-android@v3
+      - run: python3 scripts/check-room-migration.py
+      # Live network tests stay skipped: no OLENIY_LIVE_* variables here.
+      - run: ./gradlew --no-daemon :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kotlin-test-reports
+          path: android/app/build/reports/
+          if-no-files-found: ignore

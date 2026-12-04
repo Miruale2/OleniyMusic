@@ -1216,7 +1216,7 @@ class MusicController extends ChangeNotifier {
             onProgress: update,
           );
     for (final track in imported) {
-      await _commitOffline(track);
+      await commitOffline(track);
     }
     if (zip && imported.isNotEmpty) {
       _playlists.add(
@@ -1244,7 +1244,8 @@ class MusicController extends ChangeNotifier {
     return bytes;
   }
 
-  Future<void> _commitOffline(Track track) async {
+  @visibleForTesting
+  Future<void> commitOffline(Track track) async {
     track = await localMetadata.read(track);
     final originalPath = track.localPath;
     final existing = _tracksById[track.id];
@@ -1305,7 +1306,7 @@ class MusicController extends ChangeNotifier {
       );
       final imported = await store.importFiles(files);
       for (final track in imported) {
-        await _commitOffline(track);
+        await commitOffline(track);
       }
       if (imported.isNotEmpty) {
         _playlists.removeWhere((p) => p.id == 'torrent:${torrent.infoHash}');
@@ -1365,7 +1366,7 @@ class MusicController extends ChangeNotifier {
         contentLength: response.contentLength,
       );
       if (track.kind == 'server' && revision != _sessionRevision) return;
-      await _commitOffline(saved);
+      await commitOffline(saved);
       storageBytes = await _storedBytes();
       await save();
     } finally {

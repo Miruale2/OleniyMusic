@@ -1,15 +1,18 @@
 import io
 import json
+import uuid
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
 
+import pytest
 from sqlalchemy import select
 
 from music import importer
 from music.common import MEDIA_ROOT
-from music.db import ImportJob, Playlist, PlaylistItem, Session, SourceTrack, Track, utcnow
+from music.db import ImportJob, Playlist, PlaylistItem, Session, SourceTrack, Track, engine, utcnow
 from music.import_api import decrypt, encrypt
 
 
@@ -117,6 +120,22 @@ def test_yandex_pending_releases_lease_and_waits(clients, headers):
         assert job.status == "waiting" and job.lease_until is None
         assert job.next_poll > utcnow()
     assert importer.claim() is None
+
+
+@pytest.mark.skipif(engine.dialect.name != "mysql", reason="row locks need real MySQL (TEST_DATABASE_URL)")
+def test_concurrent_importers_claim_each_job_once(account):
+    ids = {str(uuid.uuid4()) for _ in range(20)}
+    with Session.begin() as db:
+        db.add_all(ImportJob(id=job_id, owner_id=account["user"]["id"], kind="zip") for job_id in ids)
+    with ThreadPoolExecutor(8) as pool:
+        claimed = [job for job in pool.map(lambda _: importer.claim(), range(40)) if job]
+    # A claim may skip a row briefly locked by another claimer; leftovers go to the next poll.
+    while job := importer.claim():
+        claimed.append(job)
+    assert len(claimed) == len(set(claimed)) and set(claimed) == ids
+    with Session() as db:
+        rows = db.scalars(select(ImportJob).where(ImportJob.id.in_(ids))).all()
+        assert all(row.status == "running" and row.attempts == 1 for row in rows)
 
 
 def test_yandex_migration_deduplicates_tracks_across_collections(clients, headers, account):

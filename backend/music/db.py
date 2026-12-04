@@ -7,7 +7,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 
 def utcnow():
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    # MySQL DATETIME rounds fractions up, which would push next_poll/lease_until into the future.
+    return datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
 
 
 class Base(DeclarativeBase):
@@ -105,9 +106,12 @@ class SourceTrack(Base):
 url = os.environ.get("DATABASE_URL")
 if not url:
     raise RuntimeError("DATABASE_URL is required. Run scripts/configure.py first.")
+sqlite = url.startswith("sqlite")
+# READ COMMITTED: no gap locks, so concurrent SKIP LOCKED claimers (worker, importer) do not deadlock.
 engine = create_engine(
     url, pool_pre_ping=True,
-    connect_args={"check_same_thread": False} if url.startswith("sqlite") else {},
+    connect_args={"check_same_thread": False} if sqlite else {},
+    **({} if sqlite else {"isolation_level": "READ COMMITTED"}),
 )
 Session = sessionmaker(bind=engine, expire_on_commit=False)
 

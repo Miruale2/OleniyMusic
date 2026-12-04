@@ -1,0 +1,37 @@
+name: Backend
+on:
+  push:
+    paths: ['backend/**', 'compose.yaml', 'k8s/**', 'gateway/**', 'android/app/src/main/AndroidManifest.xml', '.github/workflows/backend.yml']
+  pull_request:
+    paths: ['backend/**', 'compose.yaml', 'k8s/**', 'gateway/**', 'android/app/src/main/AndroidManifest.xml', '.github/workflows/backend.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: music
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -uroot -ptest --silent"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: pip install -c backend/constraints.txt -r backend/requirements-dev.txt
+      - name: Tests on SQLite
+        run: python -m pytest backend/tests -q
+      - name: Tests on MySQL 8.4 (includes concurrent queue claims)
+        run: python -m pytest backend/tests -q
+        env:
+          TEST_DATABASE_URL: mysql+pymysql://root:test@127.0.0.1:3306/music?charset=utf8mb4
