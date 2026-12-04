@@ -14,7 +14,12 @@ jobs:
       run:
         working-directory: flutter
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -37,16 +42,33 @@ jobs:
             platform: macos
             command: flutter build macos --release
             artifact: flutter/build/macos/Build/Products/Release/*.app
+          - os: macos-latest
+            platform: ios
+            command: flutter build ios --simulator --debug
+            artifact: flutter/build/ios/iphonesimulator/Runner.app
+          - os: windows-latest
+            platform: windows
+            command: flutter build windows --release
+            artifact: flutter/build/windows/x64/runner/Release/
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-java@v5
         if: matrix.platform == 'android'
         with:
           distribution: temurin
           java-version: '21'
       - uses: android-actions/setup-android@v3
         if: matrix.platform == 'android'
+        with:
+          # The action's default includes the removed legacy SDK "tools".
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358 cmake;3.22.1'
+          log-accepted-android-sdk-licenses: false
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -64,3 +86,40 @@ jobs:
           name: oleniy-${{ matrix.platform }}
           path: ${{ matrix.artifact }}
           if-no-files-found: error
+  android-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          # The action's default includes the removed legacy SDK "tools".
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358 cmake;3.22.1'
+          log-accepted-android-sdk-licenses: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - run: flutter pub get
+        working-directory: flutter
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          working-directory: flutter
+          script: flutter test integration_test/android_player_test.dart -d emulator-5554

@@ -360,6 +360,84 @@ func TestCompatibility(t *testing.T) {
 			t.Fatal(failed)
 		}
 	})
+	t.Run("concurrent_workers_and_importers_claim_each_item_once", func(t *testing.T) {
+		f := setup(t, s)
+		for _, kind := range []string{"track", "import"} {
+			t.Run(kind, func(t *testing.T) {
+				expected := map[string]bool{}
+				for range 20 {
+					if kind == "track" {
+						row := f.track("Concurrent", "queued")
+						expected[row.ID] = true
+					} else {
+						job := domain.Job{ID: domain.ID(), OwnerID: f.owner, Kind: "zip", Status: "queued", Payload: `{}`}
+						must(t, s.CreateJob(ctx, job, nil))
+						expected[job.ID] = true
+					}
+				}
+				claim := func() (string, error) {
+					if kind == "track" {
+						id, _, err := s.ClaimTrack(ctx)
+						return id, err
+					}
+					return s.ClaimJob(ctx)
+				}
+				results := make(chan string, 40)
+				errs := make(chan error, 40)
+				var wg sync.WaitGroup
+				for range 8 {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						for range 5 {
+							id, err := claim()
+							results <- id
+							errs <- err
+						}
+					}()
+				}
+				wg.Wait()
+				close(results)
+				close(errs)
+				for err := range errs {
+					must(t, err)
+				}
+				claimed := map[string]bool{}
+				record := func(id string) {
+					if id == "" {
+						return
+					}
+					if claimed[id] || !expected[id] {
+						t.Fatalf("duplicate or unexpected claim: %s", id)
+					}
+					claimed[id] = true
+				}
+				for id := range results {
+					record(id)
+				}
+				for {
+					id, err := claim()
+					must(t, err)
+					if id == "" {
+						break
+					}
+					record(id)
+				}
+				if len(claimed) != len(expected) {
+					t.Fatalf("claimed %d of %d", len(claimed), len(expected))
+				}
+				table, status := "tracks", "processing"
+				if kind == "import" {
+					table, status = "import_jobs", "running"
+				}
+				var count int
+				must(t, s.DB.QueryRow("SELECT COUNT(*) FROM "+table+" WHERE owner_id=$1 AND status=$2 AND attempts=1", f.owner, status).Scan(&count))
+				if count != len(expected) {
+					t.Fatalf("claimed state count: %d", count)
+				}
+			})
+		}
+	})
 	t.Run("zip_import_playlists_cancellation_and_idempotency", func(t *testing.T) {
 		f := setup(t, s)
 		if _, err := exec.LookPath("ffmpeg"); err != nil {

@@ -1,9 +1,9 @@
 name: Go backend
 on:
   push:
-    paths: ['backend/**', 'compose.yaml', 'k8s/**', 'scripts/**', '.github/workflows/backend.yml']
+    paths: ['backend/**', 'compose.yaml', 'k8s/**', 'gateway/**', 'scripts/**', 'android/app/src/main/AndroidManifest.xml', '.github/workflows/backend.yml']
   pull_request:
-    paths: ['backend/**', 'compose.yaml', 'k8s/**', 'scripts/**', '.github/workflows/backend.yml']
+    paths: ['backend/**', 'compose.yaml', 'k8s/**', 'gateway/**', 'scripts/**', 'android/app/src/main/AndroidManifest.xml', '.github/workflows/backend.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,7 +39,12 @@ jobs:
       MYSQL_TEST_SOURCE_URL: mysql://music:music-test@127.0.0.1:3306/music_test
       TEST_DATABASE_URL: postgres://music:music-test@127.0.0.1:5432/music_test?sslmode=disable
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: backend/go.mod

@@ -481,3 +481,19 @@ parent marks failed attempt revision and added regression recovering an earlier
 valid song instead of replaying unopened one. Full suite final355 tests passed;
 releases rebuilt after one-line guard. Existing native4mac+1android checks remain
 applicable, and focused source-failure regression independently verifies guard.
+
+
+2026-12-04 · Go/PostgreSQL branch synchronized with origin/main (4f2a412).
+- Resolved upstream Python edits by keeping the completed Go rewrite; removed
+  backend/music and backend/tests rather than restoring unused Python modules.
+- Preserved upstream Flutter offline-import fix/tests and the expanded platform
+  workflows, including the legacy Android workflow and explicit SDK packages.
+- Updated Go backend checkout to actions/checkout@v5 with GIT_DEFAULT_HASH=sha256,
+  explicit github.ref and persist-credentials=false, matching the remote branch.
+- Ported upstream concurrent queue coverage to Go/PostgreSQL: 20 tracks and
+  20 imports, 8 concurrent claimers each; every ID claimed once, attempts=1.
+- Validation: go test -race -v ./... on isolated PostgreSQL 17 plus the legacy
+  MySQL transfer fixture passed; go vet and both Go command builds passed.
+  actionlint 1.7.7 passed for all three workflows; manifest/configure checks and
+  git diff --check passed. Flutter is not installed locally; platform checks
+  run in GitHub Actions after push.
