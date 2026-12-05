@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"math"
@@ -90,13 +91,21 @@ func (t *Transcoder) Process(ctx context.Context, id string, bitrate int) error 
 		processErr = os.Rename(temp, output)
 	}
 	// DB failure leaves the source available for the durable lease retry.
+	var result sql.Result
 	if processErr == nil {
-		_, err = t.Store.DB.ExecContext(ctx, "UPDATE tracks SET status='ready',error='',duration_ms=$1,encoded_bytes=$2,lease_until=NULL WHERE id=$3", int64(math.Round(duration*1000)), size, id)
+		result, err = t.Store.DB.ExecContext(ctx, "UPDATE tracks SET status='ready',error='',duration_ms=$1,encoded_bytes=$2,lease_until=NULL WHERE id=$3", int64(math.Round(duration*1000)), size, id)
 	} else {
 		_, err = t.Store.DB.ExecContext(ctx, "UPDATE tracks SET status='failed',error='Не удалось декодировать аудио. Попробуйте другой исходный файл.',lease_until=NULL WHERE id=$1", id)
 	}
 	if err == nil {
 		os.Remove(source)
+		// An admin can delete a track/account while FFmpeg is running. Never
+		// resurrect its media after the corresponding database row is gone.
+		if result != nil {
+			if count, e := result.RowsAffected(); e == nil && count == 0 {
+				os.Remove(output)
+			}
+		}
 	}
 	return err
 }

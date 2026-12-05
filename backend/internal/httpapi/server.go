@@ -14,16 +14,20 @@ import (
 
 	"github.com/Miruale2/OleniyMusic/backend/internal/config"
 	"github.com/Miruale2/OleniyMusic/backend/internal/domain"
+	"github.com/Miruale2/OleniyMusic/backend/internal/recommendations"
 	"github.com/Miruale2/OleniyMusic/backend/internal/security"
 	"github.com/Miruale2/OleniyMusic/backend/internal/store"
 	"github.com/Miruale2/OleniyMusic/backend/internal/yandex"
 )
 
 type Server struct {
-	Store  *store.Store
-	Config config.Config
-	Yandex yandex.Provider
-	Cipher *security.Fernet
+	Store       *store.Store
+	Config      config.Config
+	Yandex      yandex.Provider
+	Cipher      *security.Fernet
+	Recommender *recommendations.Model
+	authMu      sync.Mutex
+	authWindows map[string]authWindow
 }
 type apiError struct {
 	status int
@@ -96,9 +100,12 @@ func (s *Server) currentUser(r *http.Request) (domain.User, error) {
 	if err != nil {
 		return u, err
 	}
-	err = s.Store.DB.QueryRowContext(r.Context(), "SELECT id,email,display_name,password_hash FROM users WHERE id=$1", userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash)
+	err = s.Store.DB.QueryRowContext(r.Context(), "SELECT id,email,display_name,password_hash,role,disabled,settings FROM users WHERE id=$1", userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash, &u.Role, &u.Disabled, &u.Settings)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, problem(401, "Аккаунт не найден")
+	}
+	if u.Disabled {
+		return u, problem(401, "Аккаунт заблокирован")
 	}
 	return u, err
 }
@@ -122,8 +129,12 @@ func (s *Server) Handler(service string) http.Handler {
 		add("POST /api/auth/login", s.login, false)
 		add("GET /api/auth/me", s.me, true)
 		add("POST /api/auth/logout", s.logout, true)
+		add("PATCH /api/auth/settings", s.updateSettings, true)
+		s.adminRoutes(add)
 	}
 	if service == "catalog" || service == "all" {
+		add("POST /api/recommendations/events", s.recommendationEvent, true)
+		add("POST /api/recommendations/rank", s.rankRecommendations, true)
 		add("GET /api/catalog/tracks", s.tracks, true)
 		add("PUT /api/catalog/tracks/{track_id}/favorite", s.favorite, true)
 		add("DELETE /api/catalog/tracks/{track_id}/favorite", s.favorite, true)

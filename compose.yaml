@@ -44,6 +44,7 @@ services:
   auth:
     <<: *backend
     command: ["oleniy", "auth"]
+    volumes: [media-data:/media]
   catalog:
     <<: *backend
     networks: [private, public]

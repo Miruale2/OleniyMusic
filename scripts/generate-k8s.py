@@ -26,7 +26,7 @@ for name in ["auth", "catalog", "ingest", "stream", "worker", "importer"]:
         "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}],
     }
     volumes = [{"name": "tmp", "emptyDir": {}}]
-    if name in ["ingest", "stream", "worker", "importer"]:
+    if name in ["auth", "ingest", "stream", "worker", "importer"]:
         container["volumeMounts"].append({"name": "media", "mountPath": "/media", "readOnly": name == "stream"})
         volumes.append({"name": "media", "persistentVolumeClaim": {"claimName": "music-media"}})
     if name in ["ingest", "importer"]:

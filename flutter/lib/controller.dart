@@ -114,6 +114,8 @@ class MusicController extends ChangeNotifier {
   Timer? _timer;
   Timer? _poll;
   int _saveTicks = 0;
+  int _eventPlayRevision = -1;
+  int _eventPlaySeconds = 0;
   int _localSequence = 0;
   Future<void> _pendingSave = Future.value();
   StreamSubscription<String>? _playerErrors;
@@ -341,6 +343,13 @@ class MusicController extends ChangeNotifier {
           !playback.player.state.buffering &&
           current != null) {
         listened.update(current!.id, (value) => value + 1, ifAbsent: () => 1);
+        if (_eventPlayRevision != _playRevision) {
+          _eventPlayRevision = _playRevision;
+          _eventPlaySeconds = 0;
+        }
+        if (++_eventPlaySeconds == 30) {
+          unawaited(api.recordWaveEvent(current!, 'listen', seconds: 30));
+        }
         if (++_saveTicks >= 15) {
           _saveTicks = 0;
           unawaited(save().catchError((Object e) => report(e)));
@@ -456,6 +465,17 @@ class MusicController extends ChangeNotifier {
     notifyListeners();
     await save();
   }
+
+  Future<void> setRecommendationsConsent(bool enabled) => run(() async {
+    await api.setRecommendationsConsent(enabled);
+    final currentSession = session;
+    if (currentSession != null) {
+      await _secure.write(
+        key: 'oleniy.session',
+        value: jsonEncode(currentSession.toJson()),
+      );
+    }
+  });
 
   Future<void> rename(String name) async {
     if (name.trim().isEmpty) return;
@@ -585,6 +605,7 @@ class MusicController extends ChangeNotifier {
       if (old.kind == 'server') await api.favorite(old, !old.liked);
       _upsert(old.copyWith(liked: !old.liked));
       await save();
+      unawaited(api.recordWaveEvent(old, old.liked ? 'unlike' : 'like'));
       notifyListeners();
     } catch (e) {
       report(e);
@@ -697,16 +718,18 @@ class MusicController extends ChangeNotifier {
     waveTitle = seed == null ? 'Моя волна' : 'В духе «${seed.title}»';
     notifyListeners();
     try {
-      final items = await recommendations.wave(
-        library: tracks,
-        listened: Map<String, int>.of(listened),
-        history: List<String>.of(history),
-        seed: seed,
-        limit: 30,
-        discoveryBudget: tracks.any((t) => t.localPath != null)
-            ? const Duration(seconds: 2)
-            : const Duration(seconds: 8),
-      );
+      final items = await recommendations
+          .wave(
+            library: tracks,
+            listened: Map<String, int>.of(listened),
+            history: List<String>.of(history),
+            seed: seed,
+            limit: 30,
+            discoveryBudget: tracks.any((t) => t.localPath != null)
+                ? const Duration(seconds: 2)
+                : const Duration(seconds: 8),
+          )
+          .then(api.rankWave);
       if (_closed ||
           revision != _waveRevision ||
           _accountChanging ||
@@ -773,8 +796,8 @@ class MusicController extends ChangeNotifier {
     waveRefilling = true;
     notifyListeners();
     try {
-      Future<List<Track>> discover(Set<String> excluded) =>
-          recommendations.wave(
+      Future<List<Track>> discover(Set<String> excluded) => recommendations
+          .wave(
             library: tracks,
             listened: Map<String, int>.of(listened),
             history: List<String>.of(history),
@@ -784,7 +807,8 @@ class MusicController extends ChangeNotifier {
             exploration: _waveExploration++,
             limit: 20,
             discoveryBudget: const Duration(seconds: 8),
-          );
+          )
+          .then(api.rankWave);
       var additions = await discover(Set<String>.of(_waveSeen));
       if (_closed || !waveActive || revision != _waveRevision) return;
       if (additions.where(_waveEligible).isEmpty) {
@@ -1062,6 +1086,7 @@ class MusicController extends ChangeNotifier {
         current != null &&
         _lastSkippedRevision != _playRevision) {
       _lastSkippedRevision = _playRevision;
+      unawaited(api.recordWaveEvent(current!, 'skip'));
       final rejected = waveFeedback.recordSkip(current!);
       if (rejected != null) {
         waveStatus = 'Меняем исполнителя: $rejected';

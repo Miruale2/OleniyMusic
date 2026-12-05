@@ -18,10 +18,13 @@ func ID() string {
 }
 
 type User struct {
-	ID           string `json:"id"`
-	Email        string `json:"email"`
-	DisplayName  string `json:"display_name"`
-	PasswordHash string `json:"-"`
+	ID           string          `json:"id"`
+	Email        string          `json:"email"`
+	DisplayName  string          `json:"display_name"`
+	PasswordHash string          `json:"-"`
+	Role         string          `json:"role"`
+	Disabled     bool            `json:"disabled"`
+	Settings     json.RawMessage `json:"settings,omitempty"`
 }
 
 type Track struct {

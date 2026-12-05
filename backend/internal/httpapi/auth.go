@@ -41,6 +41,9 @@ func (s *Server) createSession(r *http.Request, u domain.User, tx *sql.Tx) (any,
 	return map[string]any{"token": token, "expires_in": 604800, "user": u}, nil
 }
 func (s *Server) register(w http.ResponseWriter, r *http.Request, _ domain.User) error {
+	if err := s.limitAuthentication(r); err != nil {
+		return err
+	}
 	var c credentials
 	if err := decodeJSON(w, r, &c); err != nil {
 		return err
@@ -48,11 +51,15 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ domain.User)
 	if !c.valid() || !validString(c.DisplayName, 1, 60) || strings.TrimSpace(c.DisplayName) == "" {
 		return problem(422, "Проверьте email, пароль и имя")
 	}
+	if err := acquirePassword(); err != nil {
+		return err
+	}
+	defer releasePassword()
 	hash, err := security.PasswordHash(c.Password)
 	if err != nil {
 		return err
 	}
-	u := domain.User{ID: domain.ID(), Email: strings.ToLower(strings.TrimSpace(c.Email)), DisplayName: strings.TrimSpace(c.DisplayName), PasswordHash: hash}
+	u := domain.User{ID: domain.ID(), Email: strings.ToLower(strings.TrimSpace(c.Email)), DisplayName: strings.TrimSpace(c.DisplayName), PasswordHash: hash, Role: "user", Settings: []byte(`{"recommendations_consent":false}`)}
 	tx, err := s.Store.DB.BeginTx(r.Context(), nil)
 	if err != nil {
 		return err
@@ -73,6 +80,9 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ domain.User)
 	return nil
 }
 func (s *Server) login(w http.ResponseWriter, r *http.Request, _ domain.User) error {
+	if err := s.limitAuthentication(r); err != nil {
+		return err
+	}
 	var c credentials
 	if err := decodeJSON(w, r, &c); err != nil {
 		return err
@@ -80,8 +90,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ domain.User) er
 	if !c.valid() {
 		return problem(422, "Проверьте email и пароль")
 	}
+	if err := acquirePassword(); err != nil {
+		return err
+	}
+	defer releasePassword()
 	var u domain.User
-	err := s.Store.DB.QueryRowContext(r.Context(), "SELECT id,email,display_name,password_hash FROM users WHERE email=$1", strings.ToLower(strings.TrimSpace(c.Email))).Scan(&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash)
+	err := s.Store.DB.QueryRowContext(r.Context(), "SELECT id,email,display_name,password_hash,role,disabled,settings FROM users WHERE email=$1", strings.ToLower(strings.TrimSpace(c.Email))).Scan(&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash, &u.Role, &u.Disabled, &u.Settings)
 	missing := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !missing {
 		return err
@@ -91,7 +105,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ domain.User) er
 		hash = dummyPassword()
 	}
 	valid := security.PasswordMatches(c.Password, hash)
-	if missing || !valid {
+	if missing || !valid || u.Disabled {
 		return problem(401, "Неверный email или пароль")
 	}
 	tx, err := s.Store.DB.BeginTx(r.Context(), nil)

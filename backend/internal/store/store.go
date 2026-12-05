@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,8 +29,16 @@ func Open(raw string) (*Store, error) {
 	cfg.RuntimeParams["timezone"] = "UTC"
 	cfg.RuntimeParams["statement_timeout"] = "30000"
 	db := stdlib.OpenDB(*cfg)
-	db.SetMaxOpenConns(20)
-	db.SetMaxIdleConns(5)
+	connections := 20
+	if value := os.Getenv("DB_MAX_CONNECTIONS"); value != "" {
+		connections, err = strconv.Atoi(value)
+		if err != nil || connections < 1 || connections > 100 {
+			db.Close()
+			return nil, errors.New("DB_MAX_CONNECTIONS must be 1..100")
+		}
+	}
+	db.SetMaxOpenConns(connections)
+	db.SetMaxIdleConns(min(connections, 5))
 	db.SetConnMaxLifetime(3 * time.Minute)
 	return &Store{DB: db}, nil
 }
@@ -45,12 +55,16 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if _, err = tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)"); err != nil {
 		return err
 	}
-	var applied bool
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=1)").Scan(&applied); err != nil {
-		return err
-	}
-	if !applied {
-		for _, statement := range strings.Split(migrations.Baseline, ";") {
+	for index, migration := range []string{migrations.Baseline, migrations.AccountsRecommendations} {
+		version := index + 1
+		var applied bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=$1)", version).Scan(&applied); err != nil {
+			return err
+		}
+		if applied {
+			continue
+		}
+		for _, statement := range strings.Split(migration, ";") {
 			if strings.TrimSpace(statement) == "" {
 				continue
 			}
@@ -58,14 +72,14 @@ func (s *Store) Migrate(ctx context.Context) error {
 				return err
 			}
 		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO schema_migrations(version) VALUES(1)"); err != nil {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO schema_migrations(version) VALUES($1)", version); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 func (s *Store) Ready(ctx context.Context) error {
-	for _, q := range []string{"SELECT 1", "SELECT id FROM users LIMIT 1", "SELECT id FROM tracks LIMIT 1"} {
+	for _, q := range []string{"SELECT 1", "SELECT role,disabled,settings FROM users LIMIT 1", "SELECT id FROM tracks LIMIT 1", "SELECT event_id FROM recommendation_events LIMIT 1"} {
 		rows, err := s.DB.QueryContext(ctx, q)
 		if err != nil {
 			return err

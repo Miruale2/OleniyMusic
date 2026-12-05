@@ -81,6 +81,9 @@ class ApiClient {
       displayName: _string(user, 'display_name'),
       userId: _string(user, 'id'),
       token: _string(result, 'token'),
+      role: user['role'] as String? ?? 'user',
+      recommendationsConsent:
+          (user['settings'] as Map?)?['recommendations_consent'] == true,
     );
     session = authenticated;
     return authenticated;
@@ -89,6 +92,93 @@ class ApiClient {
   Future<List<Track>> tracks() {
     final current = _requireSession();
     return _trackPages('/api/catalog/tracks', current);
+  }
+
+  Future<void> setRecommendationsConsent(bool enabled) async {
+    final current = _requireSession();
+    final user = await _authenticated(
+      '/api/auth/settings',
+      current,
+      method: 'PATCH',
+      body: {'recommendations_consent': enabled},
+    );
+    _checkSession(current);
+    session = Session(
+      base: current.base,
+      email: _string(user, 'email'),
+      displayName: _string(user, 'display_name'),
+      userId: current.userId,
+      token: current.token,
+      role: user['role'] as String? ?? 'user',
+      recommendationsConsent:
+          (user['settings'] as Map?)?['recommendations_consent'] == true,
+    );
+  }
+
+  /// The server only reranks verified candidates; it cannot inject URLs/tracks
+  /// or clear local bans. Offline, old servers and timeouts keep the local mix.
+  Future<List<Track>> rankWave(List<Track> tracks) async {
+    final current = session;
+    if (current == null || !current.recommendationsConsent || tracks.isEmpty) {
+      return tracks;
+    }
+    final candidates = tracks.take(100).toList();
+    try {
+      final result = await _authenticated(
+        '/api/recommendations/rank',
+        current,
+        method: 'POST',
+        body: {
+          'candidates': [
+            for (final track in candidates)
+              {'id': track.id, 'artist': track.artist},
+          ],
+        },
+      ).timeout(const Duration(seconds: 2));
+      _checkSession(current);
+      final byId = {for (final track in candidates) track.id: track};
+      final ranked = <Track>[];
+      final seen = <String>{};
+      for (final item in _items(result)) {
+        final id = _string(item, 'id');
+        if (!byId.containsKey(id) || !seen.add(id)) return tracks;
+        ranked.add(byId[id]!);
+      }
+      if (ranked.length != candidates.length) return tracks;
+      return [...ranked, ...tracks.skip(100)];
+    } catch (_) {
+      return tracks;
+    }
+  }
+
+  Future<void> recordWaveEvent(
+    Track track,
+    String kind, {
+    int seconds = 0,
+  }) async {
+    final current = session;
+    if (current == null ||
+        !current.recommendationsConsent ||
+        track.kind == 'demo' ||
+        (track.scope != 'device' && track.scope != current.scope)) {
+      return;
+    }
+    try {
+      await _authenticated(
+        '/api/recommendations/events',
+        current,
+        method: 'POST',
+        body: {
+          'event_id': '${DateTime.now().microsecondsSinceEpoch}-$kind',
+          'track_id': track.id,
+          'artist': track.artist,
+          'kind': kind,
+          'seconds': seconds,
+        },
+      ).timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // Telemetry is opt-in and best effort; it must never interrupt playback.
+    }
   }
 
   Future<List<Playlist>> playlists() async {

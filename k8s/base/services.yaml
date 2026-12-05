@@ -64,6 +64,9 @@ spec:
         volumeMounts:
         - name: tmp
           mountPath: /tmp
+        - name: media
+          mountPath: /media
+          readOnly: false
         ports:
         - name: http
           containerPort: 8000
@@ -81,6 +84,9 @@ spec:
       volumes:
       - name: tmp
         emptyDir: {}
+      - name: media
+        persistentVolumeClaim:
+          claimName: music-media
 ---
 apiVersion: v1
 kind: Service

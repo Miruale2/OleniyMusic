@@ -59,6 +59,7 @@ class Playback extends BaseAudioHandler with SeekHandler {
             config: const AudioServiceConfig(
               androidNotificationChannelId: 'dev.oleniy.music.playback',
               androidNotificationChannelName: 'Воспроизведение музыки',
+              androidNotificationIcon: 'drawable/ic_stat_music',
               androidNotificationOngoing: true,
               androidStopForegroundOnPause: true,
             ),

@@ -8,15 +8,30 @@ import (
 )
 
 type Config struct {
-	DatabaseURL    string
-	MediaRoot      string
-	ImportKey      string
-	Address        string
-	MaxUploadBytes int64
+	DatabaseURL      string
+	MediaRoot        string
+	ImportKey        string
+	Address          string
+	MaxUploadBytes   int64
+	RecommenderModel string
+	AllowResearch    bool
+	TrustProxy       bool
+	AuthRateLimit    int
 }
 
 func Load() (Config, error) {
 	c := Config{DatabaseURL: os.Getenv("DATABASE_URL"), ImportKey: os.Getenv("IMPORT_KEY"), Address: os.Getenv("HTTP_ADDR")}
+	c.RecommenderModel = os.Getenv("RECOMMENDER_MODEL")
+	c.AllowResearch = os.Getenv("RECOMMENDER_ALLOW_RESEARCH") == "true"
+	c.TrustProxy = os.Getenv("TRUST_PROXY") == "true"
+	c.AuthRateLimit = 20
+	if raw := os.Getenv("AUTH_REQUESTS_PER_MINUTE"); raw != "" {
+		limit, errRate := strconv.Atoi(raw)
+		if errRate != nil || limit < 1 || limit > 1000 {
+			return c, fmt.Errorf("AUTH_REQUESTS_PER_MINUTE must be 1..1000")
+		}
+		c.AuthRateLimit = limit
+	}
 	if c.DatabaseURL == "" {
 		return c, fmt.Errorf("DATABASE_URL is required; run scripts/configure.py first")
 	}

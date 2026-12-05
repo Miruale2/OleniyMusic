@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Управление · Олений Music</title><link rel="stylesheet" href="/style.css"><script defer src="/admin/app.js"></script></head>
+<body><h1>Управление сервисом</h1><a href="/">Олений Music</a><p id="status" role="status" aria-live="polite"></p>
+<form id="login"><h2>Вход</h2><label>Email<input id="email" type="email" autocomplete="username" required></label><label>Пароль<input id="password" type="password" autocomplete="current-password" required></label><button>Войти</button><small>Сессия хранится только в памяти вкладки. После перезагрузки нужен повторный вход.</small></form>
+<main id="panel" hidden><p id="identity"></p><nav><button id="logout">Выйти</button><button id="refresh">Пользователи</button><button id="reports">Репорты</button><button id="audit">Журнал</button></nav>
+<form id="find"><label>Имя или ID пользователя<input id="query" maxlength="200"></label><button>Найти</button></form>
+<section id="users"></section><button id="more">Следующая страница</button>
+<form id="report"><h2>Отправить репорт админу</h2><label>ID пользователя<input id="target" required></label><label>Причина<textarea id="reason" maxlength="2000" required></textarea></label><button>Отправить</button></form>
+<section id="detail" hidden></section><section id="results"></section></main></body></html>

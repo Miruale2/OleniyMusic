@@ -1,0 +1,27 @@
+{
+	admin off
+	servers {
+		protocols h1 h2
+	}
+}
+{$OLENIY_SITE_ADDRESS:http://:80} {
+	encode zstd gzip
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	}
+	@api path /api/* /health/*
+	handle @api {
+		header Cache-Control no-store
+		reverse_proxy api:8000 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+	handle {
+		root * /srv
+		file_server
+	}
+}

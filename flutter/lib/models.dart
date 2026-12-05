@@ -158,6 +158,8 @@ class Session {
   final String displayName;
   final String userId;
   final String token;
+  final String role;
+  final bool recommendationsConsent;
 
   const Session({
     required this.base,
@@ -165,6 +167,8 @@ class Session {
     required this.displayName,
     required this.userId,
     required this.token,
+    this.role = 'user',
+    this.recommendationsConsent = false,
   });
 
   String get scope => '$base:$userId';
@@ -175,6 +179,8 @@ class Session {
     'displayName': displayName,
     'userId': userId,
     'token': token,
+    'role': role,
+    'recommendationsConsent': recommendationsConsent,
   };
 
   factory Session.fromJson(Map<String, dynamic> json) => Session(
@@ -183,5 +189,7 @@ class Session {
     displayName: json['displayName'] as String,
     userId: json['userId'] as String,
     token: json['token'] as String,
+    role: json['role'] as String? ?? 'user',
+    recommendationsConsent: json['recommendationsConsent'] as bool? ?? false,
   );
 }

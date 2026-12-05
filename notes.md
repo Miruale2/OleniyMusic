@@ -497,3 +497,132 @@ applicable, and focused source-failure regression independently verifies guard.
   actionlint 1.7.7 passed for all three workflows; manifest/configure checks and
   git diff --check passed. Flutter is not installed locally; platform checks
   run in GitHub Actions after push.
+
+2026-12-04 · Codex · local verification/APK of rewrite/go-backend (c4e3411).
+- Created verify/go-backend-apk from the remote Go/PostgreSQL branch, without
+  merging into penis or pushing. Existing databases, media, .env and APKs kept.
+- The branch client was 1.3.0+12. Set 1.3.7+19 and the settings version label,
+  preserving dev.oleniy.music and the existing local Android signing key.
+  This is the rewrite branch's Flutter client, not a merge of the later penis UI:
+  home-screen widgets, P2P sharing and other penis-only changes remain absent.
+- Restored a monochrome notification icon and resource-shrinker keep rules for
+  dynamically resolved audio_service icons. Added scripts/verify-media-apk.py;
+  the final release retains all 8 checked drawable resources.
+- Added opt-in flutter/test/api_backend_live_test.dart and documented its use.
+  It uses the real Flutter ApiClient against running Go all/worker processes:
+  register, login, me, upload WAV, worker Opus encoding, catalog, favorites,
+  playlists, authenticated stream/Range, account isolation and revoked sessions.
+- Built a separate local PostgreSQL 17.7 toolchain (source SHA-256 checked).
+  Used only fresh temporary music_test/music_http databases and media under
+  /tmp/oleniy-go-verify-5jl0f4db. All test Go/PG processes stopped afterwards.
+- PASS: go test ./... -count=1, go vet ./..., gofmt check and both Go commands
+  built. TEST_DATABASE_URL go test -race ./... -count=1 -v ran the actual
+  PostgreSQL integration suite, including 601-track pagination, ownership,
+  ranges/HEAD/If-Range, real FFmpeg conversion, concurrent queue claims,
+  ZIP/playlists/cancellation and fake-provider Yandex flows.
+  Evidence: /tmp/oleniy-go-{unit,vet,race,build,transfer-build}.log.
+  Optional legacy MySQL transfer test SKIPPED (no isolated MySQL source);
+  live Yandex OAuth and live external music providers were not tested.
+- PASS: scripts/tests/test_manifests.py (5 checks), test_configure.py,
+  Dart format (46 files/0 changes), git diff --check, Flutter analyze
+  (0 errors/warnings; 16 existing Material deprecation infos), Flutter test
+  with OLENIY_TEST_SERVER (359 passed, including the real-backend smoke test).
+  Evidence: /tmp/oleniy-go-flutter-{final-analyze,live-full}.log.
+- PASS: flutter build apk --release, final APK ZIP integrity, 8-icon audit,
+  apksigner v2 verification, application ID/version/minSdk/targetSdk audit.
+  Release APK: /home/Miruale/Downloads/Oleniy-Music-1.3.7-Go.apk
+  (82,071,791 bytes), with adjacent .apk.sha256 file.
+  SHA-256: a5d3092d3ca71d0df0829c3b7a680efbde3b31a5e94257b8c59aa71fe91ad62c
+  Signing certificate SHA-256:
+  64e6dd07529381caa08d5ac29034a012f635a1e52b0287964bd064c828fdda33.
+  Same certificate as the previous local APK; versionCode=19, minSdk=26,
+  targetSdk=36. Evidence: /tmp/oleniy-go-apk-{build,media-audit,signature,badging}.log.
+  No Android device/emulator was attached; native playback, installation and
+  Samsung lock-screen behavior were NOT verified on hardware. No release/push.
+
+2026-12-04 · Codex · accounts, hybrid wave and isolated VPS deployment.
+- Work is on rewrite/go-backend, based on c4e3411. Prior APK verification
+  changes retained. User authorized a separate Oleniy stack; bot changes remain
+  forbidden. Domain/DNS was explicitly deferred. No git push or GitHub release.
+- Migration 002 adds user/junior_admin/admin, disabled accounts, JSON settings,
+  reports, admin audit and consented recommendation events. Admin mutations
+  recheck current roles under transactions/locks; other admins and destructive
+  self-removal/demotion are protected. Password reset revokes sessions. Account
+  deletion cascades data and removes media. In-flight transcoding cannot restore
+  deleted track files. Auth/media volume wiring updated in Compose and k8s.
+- Added web admin UI (roles, profile/settings, block, password reset, deletion,
+  track metadata/delete, reports/resolution, audit), one-time bootstrap-admin,
+  per-IP auth limiting and bounded scrypt concurrency. Plaintext passwords and
+  tokens are not audited/logged. Admin cannot grant another user's consent.
+- Wave integration reranks only validated Flutter candidates using the exported
+  neural artist tower/MLP in Go, with local fallback on timeout/offline/old API.
+  Explicit in-app consent; events listen>=30s, skip, like/unlike. Revocation
+  erases events; 90-day/10000 event limits, per-account profile, idempotent IDs.
+- Trained locally, NOT in Colab: v2 uses 143233 unique play/tag user-artist pairs,
+  train=106965, users=1516, artists=10000, 194400 parameters, best epoch=30/40.
+  Offline sampled NDCG@10 neural .568679 vs popularity .431726; HR .776385.
+  Go export SHA-256 002b62476c1731fe6b2ed86d35eb6e0a93a78633fbbbd6da39e887a63acfc681.
+  Four real NumPy golden scores pass Go with tolerance1e-5. New-user profile
+  adapter is NOT evaluated by these offline metrics. Research/noncommercial
+  license is explicit; weights absent from APK/git. Updated Colab generator.
+- PASS: Go vet/gofmt, isolated PostgreSQL go test -race ./... including role
+  escalation/demotion protection, disabled sessions, audit, account/media delete,
+  consent/idempotency/erasure, bootstrap first-only and NumPy golden checks.
+  Existing real FFmpeg, ZIP and compatibility suites pass. Optional MySQL
+  transfer skipped (no source MySQL); live Yandex OAuth not exercised.
+  Logs: /tmp/oleniy-accounts-{race,final-vet,bootstrap,bootstrap-repeat}.log.
+- PASS: full Flutter live suite367 tests; analyze0errors/warnings (16 existing
+  Material deprecation infos); Dart format47files/0changes; 8 NumPy tests;
+  manifest6checks, configure checks, JS syntax and git diff --check.
+  /tmp/oleniy-accounts-flutter-live.log, /tmp/oleniy-wave-analyze.log.
+- Deployed ONLY under /home/ctf/oleniy on supplied VPS, Compose project oleniy,
+  own networks/volumes. Go binaries built locally; runtime image built remotely
+  in a capped container256MiB/.35CPU. Fixed mkdir -p and copied executable modes
+  discovered during container verification. No host package install, Docker
+  restart, firewall modification, bot files/env/networks/volumes or host DB edits.
+  Existing postgres image referenced by immutable ID without changing bot tag.
+  Versioned runtime image oleniy-server:20261204-accounts-138 (73abf7804756).
+  Database/API/worker/importer/Caddy running, limits640MiB total/.8CPU;
+  all Oleniy restarts0, OOMfalse. Snapshot usage~149MiB, host available~1013MiB.
+- Only listener127.0.0.1:18080; access over SSH tunnel, no public HTTP/passwords,
+  no DNS/80/443 changes. Research model explicitly enabled for closed testing.
+  First admin created; private app credentials in Downloads/Oleniy-Server-Admin.txt
+  (0600). SSH/sudo/root secrets never added to git or application configuration.
+  Remote bootstrap.env/archive removed after use. Initial Oleniy pg_dump saved
+  /home/ctf/oleniy/backups/initial-verified.dump (0600,27KiB).
+- PASS on VPS over tunnel: roles/reports, consent, neural-hybrid ranking using
+  actual model, WAV upload->Opus worker, Range, ownership and ZIP-MP3 importer.
+  Test accounts/media removed via Oleniy API. Real Chromium verified admin login,
+  users, audit and logout. /tmp/oleniy-remote-smoke.log,
+  /tmp/oleniy-admin-browser-test.log, /tmp/oleniy-remote-final-audit.log.
+- Bot checkpoint unchanged: ctf_bot-bot-1 running, StartedAt
+  2026-11-19T17:31:06.319535275Z, restarts0; ctf_bot-db-1 running/healthy,
+  StartedAt2026-11-19T17:30:59.845855727Z, restarts0. No bot content/actions used.
+- Android1.3.8+20 release delivered Downloads/Oleniy-Music-1.3.8-Go.apk,
+  82317783bytes, SHA25605878e42cfef4f2899acf1d67d89e3a92db8344259552a6b8b1d48a688141a82.
+  apksigner verification passes, same previous signing certificate,8media icons
+  retained, ZIP integrity passes. No connected Android device: installation,
+  native playback/Samsung and phone-to-server tunnel untested on hardware.
+  Domain/public HTTPS remains deferred per user. APK does not magically expose
+  the private server; users need a secure tunnel until HTTPS/domain is ready.
+
+2026-12-05 · Codex · corrected public hostname to music.oleny.fun.
+- User clarified the registered domain is oleny.fun. Updated the pending public
+  Compose override and Flutter default server URL; existing APK1.3.8 is unchanged.
+- Google/Cloudflare DNS and both hosting.reg.ru resolvers report NXDOMAIN for
+  music.oleny.fun A/AAAA; apex oleny.fun still points at the registrar hosting.
+  HTTPS/public ports were NOT enabled while the hostname is missing.
+- Read-only VPS checkpoint: Oleniy API/database healthy, bot StartedAt unchanged,
+  bot/container DB restarts0, bot DB healthy. No bot/system-service changes.
+
+2026-12-05 · Codex · prepare requested feature branch publication.
+- Created feat/server-roles-recommendations from rewrite/go-backend with all
+  verified server/admin/model/Flutter work above, preserving the Go rewrite base.
+- Pre-commit scan of57changed/new source files found no deployment secret values,
+  private keys, GitHub credentials, weights, datasets, database dumps or APKs.
+  Runtime secrets/binaries/model artifacts remain ignored outside the commit.
+- Rechecked go vet, go test ./... (DB tests skip without TEST_DATABASE_URL;
+  actual race/integration/live results recorded above), gofmt,6manifest checks,
+  configure checks,8NumPy tests,JS syntax,Dart format47files/0changes and Flutter
+  analyze0errors/warnings (16existing Material deprecation infos).
+- Publication changes only GitHub/git state; no VPS/bot actions in this task.

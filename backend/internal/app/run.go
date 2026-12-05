@@ -8,6 +8,7 @@ import (
 	"github.com/Miruale2/OleniyMusic/backend/internal/httpapi"
 	"github.com/Miruale2/OleniyMusic/backend/internal/imports"
 	"github.com/Miruale2/OleniyMusic/backend/internal/media"
+	"github.com/Miruale2/OleniyMusic/backend/internal/recommendations"
 	"github.com/Miruale2/OleniyMusic/backend/internal/security"
 	"github.com/Miruale2/OleniyMusic/backend/internal/store"
 	"github.com/Miruale2/OleniyMusic/backend/internal/yandex"
@@ -112,6 +113,12 @@ func Run(ctx context.Context, args []string) error {
 		return nil
 	}
 	api := httpapi.Server{Store: db, Config: cfg, Yandex: client, Cipher: cipher}
+	if cfg.RecommenderModel != "" && (mode == "all" || mode == "catalog") {
+		api.Recommender, err = recommendations.Load(cfg.RecommenderModel, cfg.AllowResearch)
+		if err != nil {
+			return fmt.Errorf("recommendation model: %w", err)
+		}
+	}
 	server := http.Server{Addr: cfg.Address, Handler: api.Handler(mode), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	finished := make(chan error, 1)
 	go func() { finished <- server.ListenAndServe() }()

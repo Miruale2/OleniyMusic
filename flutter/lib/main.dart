@@ -1310,8 +1310,34 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
               ListTile(
                 leading: const Icon(Icons.cloud_done_outlined),
                 title: Text(c.session!.base),
-                subtitle: Text(c.session!.email),
+                subtitle: Text(
+                  '${c.session!.email} · ${switch (c.session!.role) {
+                    'admin' => 'Администратор',
+                    'junior_admin' => 'Младший админ',
+                    _ => 'Пользователь',
+                  }}',
+                ),
               ),
+              SwitchListTile(
+                secondary: const Icon(Icons.auto_awesome_outlined),
+                title: const Text('Персональная «Моя волна»'),
+                subtitle: const Text(
+                  'Отправлять серверу прослушивания, пропуски и оценки. '
+                  'При отключении серверная история рекомендаций удаляется.',
+                ),
+                value: c.session!.recommendationsConsent,
+                onChanged: c.busy ? null : c.setRecommendationsConsent,
+              ),
+              if (c.session!.role == 'admin' ||
+                  c.session!.role == 'junior_admin')
+                ListTile(
+                  leading: const Icon(Icons.admin_panel_settings_outlined),
+                  title: const Text('Управление сервисом'),
+                  onTap: () => launchUrl(
+                    Uri.parse('${c.session!.base}/admin/'),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                ),
               ListTile(
                 leading: const Icon(Icons.sync),
                 title: const Text('Синхронизировать библиотеку'),
@@ -1401,7 +1427,7 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
           ),
       ],
       const SizedBox(height: 32),
-      const Text('Олений Music · Flutter 1.3.0'),
+      const Text('Олений Music · Flutter 1.3.8'),
       const SizedBox(height: 6),
       const Text('Android · iOS · macOS · Windows'),
       const SizedBox(height: 24),
@@ -1495,7 +1521,7 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
   }
 
   Future<void> showLogin() async {
-    final base = TextEditingController(text: 'https://');
+    final base = TextEditingController(text: 'https://music.oleny.fun');
     final email = TextEditingController();
     final password = TextEditingController();
     final name = TextEditingController();

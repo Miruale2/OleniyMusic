@@ -66,6 +66,27 @@ def test_go_service_commands():
     assert "FROM golang:" in (ROOT / "backend/Dockerfile").read_text()
 
 
+def test_isolated_vps_profile_has_no_bot_mounts_or_public_api():
+    compose = yaml.safe_load((ROOT / "deploy/production/compose.yaml").read_text())
+    assert compose["name"] == "oleniy"
+    assert "ports" not in compose["services"]["database"]
+    assert "ports" not in compose["services"]["api"]
+    assert compose["services"]["edge"]["ports"] == ["${OLENIY_HTTP_BIND:-127.0.0.1:18080}:80"]
+    assert compose["networks"]["music"]["internal"] is True
+    assert compose["services"]["database"]["pull_policy"] == "never"
+    for service in compose["services"].values():
+        assert service["mem_limit"]
+        assert 0 < service["cpus"] <= 0.25
+        assert service["pids_limit"] == 64
+        assert service.get("privileged") is not True
+        assert service.get("network_mode") != "host"
+        for mount in service.get("volumes", []):
+            assert "ctf_bot" not in mount
+            assert "docker.sock" not in mount
+    mounts = compose["services"]["auth"]["volumes"] if "auth" in compose["services"] else compose["services"]["api"]["volumes"]
+    assert "music:/media" in mounts
+
+
 if __name__ == "__main__":
     tests = [value for name, value in list(globals().items()) if name.startswith("test_")]
     for test in tests:
