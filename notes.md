@@ -626,3 +626,28 @@ applicable, and focused source-failure regression independently verifies guard.
   configure checks,8NumPy tests,JS syntax,Dart format47files/0changes and Flutter
   analyze0errors/warnings (16existing Material deprecation infos).
 - Publication changes only GitHub/git state; no VPS/bot actions in this task.
+
+2026-12-05 · Codex · music.oleny.fun HTTPS enabled and verified.
+- DNS now resolves A46.17.100.21 on Cloudflare and ns1.reg.ru; NSns1/ns2.reg.ru,
+  no AAAA or subdomain CAA. VPN blocked SSH; used a per-connection Wi-Fi socket
+  binding via a temporary local ProxyCommand, without changing system/VPN routes.
+- Saved only Oleniy DB/config backups as /home/ctf/oleniy/backups/20261205-https*.
+  Validated Compose base+public override and recreated ONLY oleniy-edge-1 with
+  --no-deps --no-build. No daemon, firewall, API/DB/worker/importer or bot changes.
+- Let's Encrypt certificate for music.oleny.fun obtained automatically.
+  Strict external TLS validation passes (no -k), TLS1.3, expires2027-03-05;
+  HTTP308 -> HTTPS, HTTPS /health/ready200. Cert fingerprint
+  82ca5e89607df250203cb799713c043218cf1f9631b874e04dc352772622991f.
+  Edge ports80/443 only; application/DB remain private, original resource limits.
+- Full smoke over public HTTPS PASS: register/admin roles/reports, consent,
+  actual neural-hybrid rank, WAV upload->Opus worker, Range, ownership isolation,
+  ZIP-MP3 importer. Synthetic accounts/media erased afterwards: one real admin,
+  tracks0/events0. Real Chromium HTTPS login, users, audit and logout PASS.
+  /tmp/oleniy-public-{smoke,browser,certificate,final-audit}.log/json evidence.
+- Final bot checkpoint exactly matches pre-change file (cmp): both running,
+  original2026-11-19 StartedAt, restarts0, bot database healthy. Oleniy API/DB/
+  workers StartedAt unchanged, all restarts0/OOMfalse. Host MemAvailable~1011MiB.
+- Updated public runbook,7manifest regression checks and research model docs.
+  Noncommercial experiment remains explicit; no APK weights or commercial claim.
+  Existing1.3.8APK can connect by manually entering https://music.oleny.fun;
+  account emails/passwords unchanged. No physical-phone test or new APK claimed.

@@ -87,6 +87,26 @@ def test_isolated_vps_profile_has_no_bot_mounts_or_public_api():
     assert "music:/media" in mounts
 
 
+def test_public_vps_override_only_changes_edge():
+    class ComposeLoader(yaml.SafeLoader):
+        pass
+
+    ComposeLoader.add_constructor(
+        "!override", lambda loader, node: loader.construct_sequence(node)
+    )
+    override = yaml.load(
+        (ROOT / "deploy/production/compose.public.yaml").read_text(),
+        Loader=ComposeLoader,
+    )
+    assert set(override["services"]) == {"edge"}
+    edge = override["services"]["edge"]
+    assert edge["ports"] == ["80:80", "443:443"]
+    assert edge["environment"]["OLENIY_SITE_ADDRESS"] == "music.oleny.fun"
+    caddy = (ROOT / "deploy/production/Caddyfile").read_text()
+    assert "admin off" in caddy
+    assert "header_up X-Real-IP {remote_host}" in caddy
+
+
 if __name__ == "__main__":
     tests = [value for name, value in list(globals().items()) if name.startswith("test_")]
     for test in tests:
