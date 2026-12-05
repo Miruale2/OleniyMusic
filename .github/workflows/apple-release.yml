@@ -9,8 +9,16 @@ on:
       - 'scripts/apple-release.py'
       - 'scripts/wait-android-release.py'
       - 'scripts/tests/test_apple_release.py'
-      - '.github/workflows/apple-release.yml'
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 'Application ref to rebuild (empty = workflow ref)'
+        type: string
+        default: ''
+      source_sha:
+        description: 'Exact application commit, required when source_ref is set'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -32,12 +40,17 @@ jobs:
         env:
           GIT_DEFAULT_HASH: sha256
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ inputs.source_ref || github.ref }}
           persist-credentials: false
       - name: Verify source revision
         env:
-          EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_SHA: ${{ inputs.source_sha || github.sha }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install release validation dependency
+        run: python3 -m pip install PyYAML==6.0.4
       - name: Check whether this platform is already published
         id: existing
         env:
@@ -107,11 +120,11 @@ jobs:
         env:
           GIT_DEFAULT_HASH: sha256
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ inputs.source_ref || github.ref }}
           persist-credentials: false
       - name: Verify source revision
         env:
-          EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_SHA: ${{ inputs.source_sha || github.sha }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Check for newly built Apple artifacts
         id: artifacts

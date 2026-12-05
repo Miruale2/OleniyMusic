@@ -871,3 +871,20 @@ applicable, and focused source-failure regression independently verifies guard.
   Push/new Actions runs/new GitHub release assets remain UNCONFIRMED/BLOCKED.
 - Logs/scripts: .tools/security-audit/rollout-140/ (private/ignored). Updated
   SECURITY_REVIEW.md, backend/Flutter/deployment/RELEASING documentation.
+
+2026-12-05 · Codex · repair non-Android1.4.0 release validation.
+- Read actual four failed Apple/Desktop job logs: all stopped before Flutter
+  build with ModuleNotFoundError: yaml while unittest discovery imported
+  test_manifests.py. Ordinary Flutter CI and Go/Android release CI succeeded.
+  Android1.4.0 is already public with3assets; non-Android assets were absent.
+- Explicitly install pinned PyYAML6.0.4 before release tests on every runner;
+  Apple/Desktop use Python3.12. Added workflow regression tests;37helper tests
+  and actionlint pass. No change to app version, Android artifact or release tag.
+- Apple/Desktop workflow_dispatch accepts application source_ref/source_sha,
+  checked in BOTH build/publish. Repairs build app commit93919fa from the
+  immutable Android tag, while using corrected CI workflow from the new branch.
+  Workflow-only edits no longer auto-build a different-source existing version.
+  This preserves the exact-source manifest guard instead of weakening it.
+- Next: dispatch both fixed workflows against android-v1.4.0 and inspect actual
+  uploaded assets. Logs: .tools/security-audit/release-followup/ (ignored).
+  Monitoring is a separate authorized change, not installed by this commit.

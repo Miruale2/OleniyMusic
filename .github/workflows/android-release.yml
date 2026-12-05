@@ -150,7 +150,9 @@ jobs:
           flutter-version: '3.50.1'
           cache: true
       - name: Release helper tests
-        run: python3 -m unittest discover -s scripts/tests -v
+        run: |
+          python3 -m pip install PyYAML==6.0.4
+          python3 -m unittest discover -s scripts/tests -v
       - name: Analyze and test Flutter
         working-directory: flutter
         run: |
