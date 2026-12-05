@@ -36,6 +36,7 @@ class Track {
   });
 
   Track copyWith({
+    String? scope,
     bool? liked,
     String? localPath,
     String? title,
@@ -54,7 +55,7 @@ class Track {
     albumId: albumId ?? this.albumId,
     source: source,
     kind: kind,
-    scope: scope,
+    scope: scope ?? this.scope,
     remoteId: remoteId,
     localPath: localPath ?? this.localPath,
     artwork: artwork ?? this.artwork,
@@ -130,11 +131,11 @@ class Playlist {
     this.scope = 'device',
   }) : trackIds = List<String>.unmodifiable(trackIds);
 
-  Playlist copyWith({List<String>? trackIds}) => Playlist(
+  Playlist copyWith({List<String>? trackIds, String? scope}) => Playlist(
     id: id,
     title: title,
     trackIds: trackIds ?? this.trackIds,
-    scope: scope,
+    scope: scope ?? this.scope,
   );
 
   Map<String, dynamic> toJson() => {
@@ -160,6 +161,8 @@ class Session {
   final String token;
   final String role;
   final bool recommendationsConsent;
+  final String refreshToken;
+  final int expiresAt;
 
   const Session({
     required this.base,
@@ -169,6 +172,8 @@ class Session {
     required this.token,
     this.role = 'user',
     this.recommendationsConsent = false,
+    this.refreshToken = '',
+    this.expiresAt = 0,
   });
 
   String get scope => '$base:$userId';
@@ -181,6 +186,8 @@ class Session {
     'token': token,
     'role': role,
     'recommendationsConsent': recommendationsConsent,
+    'refreshToken': refreshToken,
+    'expiresAt': expiresAt,
   };
 
   factory Session.fromJson(Map<String, dynamic> json) => Session(
@@ -191,5 +198,7 @@ class Session {
     token: json['token'] as String,
     role: json['role'] as String? ?? 'user',
     recommendationsConsent: json['recommendationsConsent'] as bool? ?? false,
+    refreshToken: json['refreshToken'] as String? ?? '',
+    expiresAt: (json['expiresAt'] as num?)?.toInt() ?? 0,
   );
 }

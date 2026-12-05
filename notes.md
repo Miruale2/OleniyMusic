@@ -651,3 +651,223 @@ applicable, and focused source-failure regression independently verifies guard.
   Noncommercial experiment remains explicit; no APK weights or commercial claim.
   Existing1.3.8APK can connect by manually entering https://music.oleny.fun;
   account emails/passwords unchanged. No physical-phone test or new APK claimed.
+
+2026-12-05 · Codex · Android1.3.9+21 with configured public HTTPS service.
+- Added validated AccountDialog with default ApiClient.defaultBase=
+  https://music.oleny.fun, ordinary email/password login/registration, autofill
+  and optional self-hosted server field. Removed mandatory URL prompt and the
+  old delayed controller disposal. Settings now present an account, not a server.
+- Sync refreshes /api/auth/me and persists current email/role/consent instead
+  of keeping stale UI permissions after a server-side promotion or change.
+- Added5account-dialog UI cases (default/registration/errors/custom URL/cancel/
+  320px+1.5textscale),3session-refresh cases and opt-in public deployment smoke.
+  Final Flutter suite374passed/2explicit skips, analyze0errors/warnings with
+  18Material deprecation infos, Dart format and diff checks pass.
+  /tmp/oleniy-139-{tests-final,dialog-final,analyze-final}.log.
+- Actual Flutter ApiClient over strict HTTPS passed public smoke: administrator
+  login, disposable registration, promotion and refresh, consent, neural rank,
+  WAV upload->worker Opus, catalog/favorites and stream bytes0-63. Changed only
+  fixture email/password, verified old session revocation/new login, then erased
+  the fixture and its media. Real administrator credentials NEVER changed.
+  Used a temporary per-connection TCP-forward to bypass workstation VPN;
+  SecureSocket validates the original hostname/default CAs, no TLS bypass.
+  Initial test-only proxy attempts failed; final /tmp/oleniy-139-public-client.log
+  passes all checks. No runtime app proxy or VPN routing changes were introduced.
+- Built releaseAPK82,350,551bytes, dev.oleniy.music1.3.9/code21, min26/target36,
+  same signing certificate64e6dd07529381caa08d5ac29034a012f635a1e52b0287964bd064c828fdda33.
+  apksigner, ZIP integrity,8media icon resources pass. All3ABI libapp.so contain
+  music.oleny.fun; no private administrator password is embedded.
+  Deliverable: /home/Miruale/Downloads/Oleniy-Music-1.3.9.apk + .apk.sha256.
+  SHA2568a54492da17552ab87bf6eee8ae035b7222f84752dd8eb21ce476f5fe9810107.
+  /tmp/oleniy-139-{apk-build,media-audit,signature,badging}.log.
+- Updated instructions: private admin text file is a note only; edit the account
+  through web admin then manually update the note. No file-based account syncing.
+- Final read-only VPS check: API healthy/restarts0, original bot containers
+  running/StartedAt unchanged/restarts0, bot DBhealthy. /tmp/oleniy-139-server-final.log.
+  No backend/daemon/container config changes, no real user data edits. APK/native
+  installation and Samsung playback not hardware-tested in this turn.
+
+2026-12-05 · Codex · retire bootstrap administrator and clarify account controls.
+- Owner explicitly requested removing the old "Администратор" account after
+  promoting the personal Miruale account. Read-only preflight verified both
+  active admins and zero bootstrap-owned tracks; preserved personal account.
+- Existing API already supported deleting non-admin accounts and demoting a
+  junior admin to user. Updated web UI labels to explicit Russian actions in
+  user list/detail, with confirmation; admins have no delete/demotion buttons.
+  Generic backend admin protections remain unchanged.
+- Added integration assertions for immediate demotion of an existing session,
+  revoked moderator privileges and deletion of a junior account/session.
+  Actual isolated PostgreSQL race suite passed, plus live Flutter suite375pass/
+  1skip. /tmp/oleniy-account-controls-local.log, /tmp/oleniy-accounts-race.log.
+- Backed up ONLY Oleniy DB and prior admin JS, then updated bind-mounted static
+  JS without restarting any container. Chromium verified demote/delete buttons
+  on disposable accounts and absence of admin delete/demotion controls.
+  /tmp/oleniy-admin-controls-browser.log. The saved bootstrap password was no
+  longer valid; no password was reset or read. Used a short-lived10-minute
+  operator session for the retiring account, then logged it out.
+- Retired EXACT bootstrap ID/email/name in a guarded DB transaction under the
+  moderation advisory lock, after checking the preserved Miruale admin and
+  absence of bootstrap tracks/import jobs. This is an explicit one-time operator
+  action requested by owner, NOT a new admin API privilege. Recorded
+  user.bootstrap_retired_by_operator audit action. Sessions cascade deleted.
+  Final DB: only Miruale remains, roleadmin/enabled; bootstrap absent/sessions0.
+  Personal password and sessions never changed. Backups retained mode0600.
+- Read-only final server/bot evidence: /tmp/oleniy-account-removal-final.log.
+  Original bot StartedAt/restarts unchanged, bot DB healthy, Oleniy APIhealthy.
+  No daemon/firewall/bot edits, no APK rebuild needed for static web controls.
+  Prior uncommitted1.3.9Flutter work preserved; no push performed in this task.
+
+2026-12-05 · Codex · mandatory persistent account, offline boundary and security review.
+- Continued on feat/server-roles-recommendations without resetting prior work.
+  Added root AccountBoundary: signed-out registration/login required; remembered
+  session remains during network verification/errors and exposes only current
+  account's existing local files offline. Online search/wave/download/remote
+  queues and new artwork requests are unavailable offline. Legacy device-local
+  imports/playlists are claimed once by the first signed-in account. Added
+  foreground-only connection checks and stale route dismissal on logout/offline.
+- SessionVault serializes secure-storage writes, avoids redundant writes, and
+  separates deferred offline revocations from the current login. ApiClient uses
+  persistent login, bounded JSON/deadlines, single-flight refresh and race-safe
+  persistence. Passwords never enter library JSON. Explicit logout clears local
+  identity immediately, even when busy; network errors do not erase identity.
+- Added additive migration003 (refresh hash/index and event retention index).
+  Access24h, independent random256-bit stable refresh until security revoke or
+  account/session deletion; max32sessions. Legacy clients keep7day nonpersistent
+  sessions. refresh/revoke/logout, password reset/block/delete were exercised.
+  New passwords use Argon2id19MiB/t2/p1; legacy scrypt upgrades on valid login.
+  Stable refresh is a long-lived secret, not rotating-token replay detection.
+- Hardened login against password/email/block changes during KDF by locking and
+  rereading the account. Deterministic regression tests wait for PostgreSQL's
+  actual blocking PID then commit the concurrent mutation; all3cases reject
+  stale credentials without creating a session. Admin mutations recheck active
+  session/role transactionally; junior list hides admin accounts/email/settings.
+  Tested register/settings mass assignment, IDOR, role downgrade and revocation.
+- Replaced ParseMultipartForm with streaming to media volume, one upload slot,
+  bounded fields/parts/deadlines/cleanup,512MiB audio/8GiB archive protective
+  limits,2GiB disk reserve and admission checks for20GiB track sizes/2imports.
+  These checks are NOT a hard filesystem quota or distributed rate limiter.
+  ZIP directory is bounded before archive/zip allocation (4MiB/50000entries,
+  including ZIP64); tested20MiB multipart without filling tmpfs and malformed/
+  flooded inputs.5GiB real ZIP was not exercised. HTTP12/stream8 and password
+  KDF1 concurrency limits fail fast rather than queue without bound.
+- Hardened Yandex HTTP against private/link-local/metadata/DNS-rebinding SSRF
+  and authenticated cross-host redirects; bounded MP3 download/space. FFmpeg
+  thread count1. JSON/header/idle/upload deadlines and no-store/nosniff set.
+  Updated x/crypto0.60.0 and indirect sys/text/sync.
+- Final persistent verification evidence: .tools/security-audit/final/ (ignored,
+  no production credentials). verify-final.py creates isolated PostgreSQL17,
+  runs go vet and go test -race ./... with integration DB, builds3commands,
+  applies migration003, bootstraps first admin and rejects repeated bootstrap,
+  then starts local Go API/worker/importer and actual model for Flutter tests.
+  Final run PASSED; all its local processes stopped. Optional MySQL source test
+  skipped, no live Yandex OAuth flow. No production mutation or load testing.
+- Flutter392tests passed/1explicit production-smoke skip; analyze0errors/
+  warnings with20existing Material deprecation infos; dart format54files0changes.
+  Offline1000row host-widget test rendered8visible rows and20scroll gestures
+  without exceptions (~1513ms host test, NOT Samsung/native FPS). Native app
+  integration expectation now covers mandatory gate; no real phone attached.
+- FuzzByteRange132198executions/10seconds, no crash.7manifest/client checks,
+  configure checks, real Caddy validation and8NumPy tests passed.16independent
+  source-NPZ predictions matched Go JSON-model inference within1e-5 (race mode).
+  govulncheck: no known vulnerabilities. OSV checked111hosted Pub lockfile
+  versions:0findings. This does not scan every native FFmpeg/libmpv/container
+  package and is NOT an independent pentest or guarantee of no vulnerabilities.
+- Local p95 handler+SQL,8clients,GOMAXPROCS1/GOMEMLIMIT64MiB: auth1.282ms,
+  catalog200/600tracks59.742ms, neural rank100candidates14.166ms. These latest
+  benchmarks ran alongside local APK compilation; not WAN/TLS/VPS guarantees.
+  Password verification48.9ms/19MiB allocations. Local post-test RSS API77544KiB,
+  worker18052KiB,importer15604KiB; memory soft-limit is not an RSS/cgroup cap.
+- Read-only VPS snapshot: existing Oleniy containers ~124MiB total,0–0.44%CPU
+  each idle, host MemAvailable1053920KiB. This is OLD deployed backend, not this
+  candidate. Bot StartedAt2026-11-19T17:31:06.319535275Z/restarts0; bot DB
+  StartedAt2026-11-19T17:30:59.845855727Z/restarts0/healthy. Only status/counters
+  inspected; no bot data/config/services, Docker daemon or firewall changed.
+- Built/audited signed release1.4.0+22, dev.oleniy.music,min26/target36,
+  82498011bytes, same certificateSHA256
+  64e6dd07529381caa08d5ac29034a012f635a1e52b0287964bd064c828fdda33.
+  APK signature/ZIP integrity/8media icons/all3ABI hostname checks passed.
+  /home/Miruale/Downloads/Oleniy-Music-1.4.0-candidate.apk + .apk.sha256;
+  SHA256f9e54c49d03b932450780dfee53bd030aea5d44bf801fcacc6ecc318a234ca8f.
+  NOT physically installed/tested on Samsung.
+- Added SECURITY_REVIEW.md and backend/Flutter/deployment documentation.
+  Outstanding: no MFA/email verification, server data/backups not application-
+  encrypted/E2EE, off-host restore untested, native CVE scan not comprehensive,
+  research model noncommercial license, no measured online recommendation lift.
+  Previously shared system secrets should be rotated separately, not silently.
+- IMPORTANT: new backend/migration003 NOT deployed. Current public VPS remains
+  prior version; APK alone cannot enable persistent refresh. Rollout needs only
+  Oleniy backup/versioned image/migration/checks and separate approval. Argon2id
+  upgrades mean a scrypt-only old image is NOT a complete password-compatible
+  rollback; prefer a compatible rollback build, not an unscheduled DB restore.
+  No commit/push/release/deploy performed; owner requested report before push.
+
+2026-12-05 · Codex · authorized Oleniy-only rollout and cross-platform release preparation.
+- Owner explicitly authorized backend/migration deployment, reuse/rebuild APK,
+  push and releases for all platforms; bot restriction remains absolute.
+  Read-only preflight found only the personal admin, schema1/2 and no active
+  imports/tracks. Original bot/database StartedAt and restart counters recorded.
+- Built static trimmed linux/amd64 binaries LOCALLY, not on shared VPS:
+  oleniy SHA2562f22a6bfacfa8ef60c7e55a6b50f70e7c7aa35d8da0797b7e553b7399dd13b11;
+  bootstrap-admin24d9a93bd5a099876aa9f85166f059600ddd138306336e4a395e04e6194a0487.
+  Also built emergency compatibility fallback from previous HEAD backend plus
+  current Argon2/legacy password module/deps; its security unit tests passed.
+  The fallback reverts some hardening and is NOT the preferred permanent image.
+- Private /home/ctf/oleniy/backups/20261205-session-140 holds custom DBdump28KiB,
+  media archive10KiB and config archive30KiB, mode0600 under0700, plus SHA256s
+  and state checkpoints. pg_restore --list reads the dump; full restore not run.
+  Initial dump-list invocation lacked docker exec -i, read no input and stopped
+  before touching services; corrected and repeated backup preparation.
+- New images use ONLY existing Oleniy runtime layers plus binary COPY, no apt,
+  Go compilation, host updates or model training. Prepared
+  oleniy-server:20261205-sessions-140 and
+  oleniy-server:20261205-rollback-argon, verified binary hashes inside image.
+- Stopped/recreated ONLY Oleniy API/worker/importer and ran additive003 through
+  resource-limited init. First compose-run invocation consumed SSH script stdin;
+  detected that Oleniy remained stopped, immediately reran with -T </dev/null.
+  Migration was safely idempotent, and services resumed on the new version.
+  Migration schema1/2/3 and refresh_digest column checked. Database not restarted.
+  Caddy config validated; restarted ONLY Oleniy edge because its admin API is
+  deliberately disabled. No automatic DB restore/deletion, no volume removal.
+- Verified real HTTPS CA/hostname and ready, persistent registration, Argon2 and
+  token digests, role injection/admin denial, genuinely expired access refresh,
+  access rotation, logout/revoke/idempotence and old7-day login compatibility.
+  Only randomized disposable fixture changed, then deleted with all sessions.
+  Real administrator password/role/sessions/data never changed. External strict
+  HTTPS /health/ready also200; no TLS bypass. This was a smoke test, not load.
+- Final VPS snapshot: API21.7MiB,worker6.922MiB,importer8.934MiB,Caddy13.65MiB,
+  PostgreSQL40.45MiB (~92MiB total);0–0.43%CPU per Oleniy container at snapshot,
+  MemAvailable1056268KiB, no Oleniy OOM/restarts. Only original admin remains.
+  Bot19Nov17:31:06.319535275Z and DB19Nov17:30:59.845855727Z StartedAt identical
+  to preflight, restarts0, DBhealthy. No bot content/config/processes, Docker
+  daemon, firewall/system services or other projects touched.
+- Existing signed1.4.0+22 APK matches the deployed API and needs no server-driven
+  rebuild. Retained candidate, copied verified bytes to
+  /home/Miruale/Downloads/Oleniy-Music-1.4.0.apk + .apk.sha256, same signing key/
+  version/82498011bytes/SHA256f9e54c49d03b932450780dfee53bd030aea5d44bf801fcacc6ecc318a234ca8f.
+  No physical-phone install or native Samsung FPS test claimed.
+- Recovered proven release helpers/workflows and Linux runner from origin/penis
+  WITHOUT merging that old client branch or replacing current app sources.
+  Triggers now target feat/server-roles-recommendations/android-v*; Android,
+  macOS ZIP/DMG, unsigned device iOS IPA, Windows ZIP/Setup.exe and Linux x64
+  archive. Android requires the existing signing secrets/cert; no new CI debug
+  signer. Version metadata supports absence of old AppUpdates service on Go
+  branch; if present, its duplicate version must still match pubspec.
+- Added exact-source Android-manifest wait before Apple/Desktop publication to
+  avoid independent workflows racing to publish a partial release. Added tests
+  for version/build/tag/package/source mismatch. Linux enabled in wrapper and
+  regenerated plugin registration with Flutter pub get --offline.
+  Apple .p12/mobileprovision now ignored. Keys/tokens never added to source.
+- Validation:35release/helper tests pass; actionlint all workflows0findings;
+ 7manifest/client checks/configure tests/bash -n pass; final Flutter391passed/
+  2explicit environment-dependent skips, analyze0errors/warnings with20existing
+  Material deprecation infos, Dart format54files0changes. Earlier local live Go
+  suite392pass/1skip remains valid. New platform builds have NOT run on CI yet.
+- GitHub blocker confirmed, not inferred from networking: anonymous API and
+  fetch via strict TLS work, but org.freedesktop.Secret.Collection Locked=true
+  for login keyring; bounded gh auth status times out, SSH GitHub rejects the
+  available local key(publickey). Requested owner unlock/re-auth, did not guess
+  passwords, reset keyring, extract unrelated secrets or weaken TLS/storage.
+  Public fetch confirms feature upstream still20e6551; remote not overwritten.
+  Push/new Actions runs/new GitHub release assets remain UNCONFIRMED/BLOCKED.
+- Logs/scripts: .tools/security-audit/rollout-140/ (private/ignored). Updated
+  SECURITY_REVIEW.md, backend/Flutter/deployment/RELEASING documentation.

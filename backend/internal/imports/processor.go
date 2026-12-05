@@ -141,6 +141,9 @@ func (p *Processor) unzip(ctx context.Context, j domain.Job) error {
 		return err
 	}
 	defer os.Remove(filename)
+	if err = boundedZip(filename); err != nil {
+		return err
+	}
 	var data payload
 	if err = json.Unmarshal([]byte(j.Payload), &data); err != nil {
 		return err
@@ -228,7 +231,7 @@ func (p *Processor) extract(ctx context.Context, id string, entry *zip.File, tar
 	if err != nil {
 		return err
 	}
-	if free < 16*1024*1024 || entry.UncompressedSize64 > free-16*1024*1024 {
+	if free < 2<<30 || entry.UncompressedSize64 > free-(2<<30) {
 		return &os.PathError{Op: "extract", Path: target, Err: errors.New("insufficient disk space")}
 	}
 	reader, err := entry.Open()

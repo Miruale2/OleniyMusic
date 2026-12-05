@@ -22,10 +22,13 @@ import 'services/local_metadata.dart';
 import 'services/encrypted_audio.dart';
 import 'services/torrents.dart';
 import 'services/library_store.dart';
+import 'services/session_vault.dart';
 import 'services/playback.dart';
 import 'services/public_catalog.dart';
 
 enum RepeatMode { off, all, one }
+
+enum AccountConnection { signedOut, checking, online, offline }
 
 class MusicController extends ChangeNotifier {
   MusicController(
@@ -35,14 +38,40 @@ class MusicController extends ChangeNotifier {
     MusicMetadata? metadata,
     ArtistTop? artistTop,
     Recommendations? recommendations,
-  }) : catalog = catalog ?? PublicCatalog(),
+    ApiClient? api,
+    FlutterSecureStorage? secureStorage,
+    this.requireAccount = true,
+  }) : api = api ?? ApiClient(),
+       _secure =
+           secureStorage ??
+           const FlutterSecureStorage(
+             mOptions: MacOsOptions(useDataProtectionKeyChain: false),
+           ),
+       catalog = catalog ?? PublicCatalog(),
        metadata = metadata ?? MusicMetadata(),
        artistTop = artistTop ?? ArtistTop(),
        recommendations = recommendations ?? Recommendations();
 
   final LibraryStore store;
   final Playback playback;
-  final ApiClient api = ApiClient();
+  final ApiClient api;
+  final bool requireAccount;
+  AccountConnection connection = AccountConnection.signedOut;
+  bool get signedIn => !requireAccount || session != null;
+  bool get offlineOnly =>
+      requireAccount && connection != AccountConnection.online;
+  bool get online =>
+      !requireAccount || (signedIn && connection == AccountConnection.online);
+  Future<bool>? _connectionCheck;
+  Timer? _connectionTimer;
+  bool _foreground = true;
+  void setForeground(bool value) {
+    _foreground = value;
+    if (value && session != null) unawaited(checkConnection());
+  }
+
+  final FlutterSecureStorage _secure;
+  late final SessionVault _vault = SessionVault(_secure);
   final PublicCatalog catalog;
   final MusicMetadata metadata;
   final ArtistTop artistTop;
@@ -76,9 +105,6 @@ class MusicController extends ChangeNotifier {
   bool torrentSearching = false;
   int _torrentRevision = 0;
   final Set<String> _liking = {};
-  final FlutterSecureStorage _secure = const FlutterSecureStorage(
-    mOptions: MacOsOptions(useDataProtectionKeyChain: false),
-  );
   final List<Track> _tracks = [];
   final Map<String, Track> _tracksById = {};
   final Map<String, int> _trackPositions = {};
@@ -125,10 +151,32 @@ class MusicController extends ChangeNotifier {
     if (_visibleTracks == null || scope != _visibleScope) {
       _visibleScope = scope;
       _visibleTracks = List.unmodifiable(
-        _tracks.where((t) => t.scope == 'device' || t.scope == scope),
+        _tracks.where(
+          (t) =>
+              (t.scope == 'device' || t.scope == scope) &&
+              (!offlineOnly || (t.localPath != null && t.kind != 'demo')),
+        ),
       );
     }
     return _visibleTracks!;
+  }
+
+  void _claimLegacyLocalLibrary() {
+    if (!requireAccount || session == null) return;
+    final scope = session!.scope;
+    for (var i = 0; i < _tracks.length; i++) {
+      final t = _tracks[i];
+      if (t.scope == 'device' && t.kind != 'demo' && t.localPath != null) {
+        _tracks[i] = t.copyWith(scope: scope);
+      }
+    }
+    for (var i = 0; i < _playlists.length; i++) {
+      final list = _playlists[i];
+      if (list.scope == 'device' && list.id != 'demo') {
+        _playlists[i] = list.copyWith(scope: scope);
+      }
+    }
+    _reindexTracks();
   }
 
   void _reindexTracks() {
@@ -166,7 +214,7 @@ class MusicController extends ChangeNotifier {
   }
 
   Future<Track?> enrichMetadata(Track track) async {
-    if (_closed) return null;
+    if (_closed || !online) return null;
     final original = displayTrack(track);
     if (original.scope != 'device' && original.scope != session?.scope) {
       return null;
@@ -265,6 +313,7 @@ class MusicController extends ChangeNotifier {
       store.directory,
       enrich: metadata.enrich,
       metadata: metadata,
+      allowNetwork: () => online,
     );
     final storedKey = await _secure.read(key: 'oleniy.audio-key');
     final List<int> key;
@@ -300,12 +349,23 @@ class MusicController extends ChangeNotifier {
         ),
       );
     }
-    final rawSession = await _secure.read(key: 'oleniy.session');
-    if (rawSession != null) {
-      api.session = Session.fromJson(
-        Map<String, dynamic>.from(jsonDecode(rawSession)),
-      );
+    api.session = await _vault.read();
+    if (session != null) {
+      try {
+        ApiClient.normalizeBase(session!.base);
+        connection = AccountConnection.checking;
+      } catch (_) {
+        api.session = null;
+        await _vault.write(null);
+      }
     }
+    api.persistSession = (value) => _vault.write(value);
+    _claimLegacyLocalLibrary();
+    unawaited(
+      _vault
+          .flushRevocations(revoke: api.revokeSession)
+          .catchError((Object _) {}),
+    );
     if (!_tracks.any((t) => t.id == 'demo-aurora')) {
       for (final demo in const [
         ['aurora', 'Северное сияние', 'Лесная станция'],
@@ -347,7 +407,7 @@ class MusicController extends ChangeNotifier {
           _eventPlayRevision = _playRevision;
           _eventPlaySeconds = 0;
         }
-        if (++_eventPlaySeconds == 30) {
+        if (++_eventPlaySeconds == 30 && online) {
           unawaited(api.recordWaveEvent(current!, 'listen', seconds: 30));
         }
         if (++_saveTicks >= 15) {
@@ -386,6 +446,13 @@ class MusicController extends ChangeNotifier {
         }),
       );
     }
+    if (requireAccount) {
+      _connectionTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+        if (!_closed && _foreground && session != null && !busy) {
+          unawaited(checkConnection());
+        }
+      });
+    }
   }
 
   @override
@@ -417,9 +484,12 @@ class MusicController extends ChangeNotifier {
       current = null;
       jobs = [];
       unawaited(playback.stop().catchError((Object _) {}));
-      unawaited(
-        _secure.delete(key: 'oleniy.session').catchError((Object _) {}),
-      );
+      unawaited(_vault.write(null).catchError((Object _) {}));
+      connection = AccountConnection.signedOut;
+      _visibleTracks = null;
+    } else if (value is ApiException &&
+        (value.statusCode == 0 || value.statusCode >= 500)) {
+      _setOffline();
     }
     error = value.toString().replaceFirst(
       RegExp(r'^(Exception|StateError|Bad state): '),
@@ -428,12 +498,69 @@ class MusicController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _setOffline() {
+    if (!requireAccount || session == null) return;
+    final changed = connection != AccountConnection.offline;
+    connection = AccountConnection.offline;
+    _visibleTracks = null;
+    if (changed) {
+      stopWave();
+      if (current != null && current!.localPath == null) {
+        _playRevision++;
+        current = null;
+        queue.clear();
+        unawaited(playback.stop().catchError((Object _) {}));
+      }
+      notifyListeners();
+    }
+  }
+
+  Future<bool> checkConnection() {
+    final pending = _connectionCheck;
+    if (pending != null) return pending;
+    if (session == null) return Future.value(false);
+    final revision = _sessionRevision;
+    late final Future<bool> operation;
+    operation = (() async {
+      try {
+        final value = await api.refreshSession().timeout(
+          const Duration(seconds: 8),
+        );
+        if (_closed ||
+            revision != _sessionRevision ||
+            session?.scope != value.scope) {
+          return false;
+        }
+        await _vault.write(value);
+        if (_closed || revision != _sessionRevision) return false;
+        connection = AccountConnection.online;
+        _visibleTracks = null;
+        notifyListeners();
+        return true;
+      } catch (error) {
+        if (!_closed && revision == _sessionRevision) {
+          if (error is ApiException && error.statusCode == 401) {
+            report(error);
+            await _vault.write(null);
+          } else {
+            _setOffline();
+          }
+        }
+        return false;
+      } finally {
+        if (identical(_connectionCheck, operation)) _connectionCheck = null;
+      }
+    })();
+    _connectionCheck = operation;
+    return operation;
+  }
+
   void clearError() {
     error = null;
   }
 
   Future<void> run(Future<void> Function() action) async {
-    if (busy) return;
+    if (busy || _accountChanging) return;
     busy = true;
     progress = '';
     notifyListeners();
@@ -470,10 +597,7 @@ class MusicController extends ChangeNotifier {
     await api.setRecommendationsConsent(enabled);
     final currentSession = session;
     if (currentSession != null) {
-      await _secure.write(
-        key: 'oleniy.session',
-        value: jsonEncode(currentSession.toJson()),
-      );
+      await _vault.write(currentSession);
     }
   });
 
@@ -492,7 +616,12 @@ class MusicController extends ChangeNotifier {
   ) => run(() async {
     _accountChanging = true;
     try {
-      final authClient = ApiClient();
+      final authClient = ApiClient(timeout: const Duration(seconds: 15));
+      unawaited(
+        _vault
+            .flushRevocations(revoke: api.revokeSession)
+            .catchError((Object _) {}),
+      );
       late final Session newSession;
       try {
         newSession = await authClient.authenticate(
@@ -501,10 +630,7 @@ class MusicController extends ChangeNotifier {
           password,
           name: name,
         );
-        await _secure.write(
-          key: 'oleniy.session',
-          value: jsonEncode(newSession.toJson()),
-        );
+        await _vault.write(newSession);
       } finally {
         authClient.close();
       }
@@ -515,6 +641,9 @@ class MusicController extends ChangeNotifier {
       current = null;
       queue.clear();
       api.session = newSession;
+      _claimLegacyLocalLibrary();
+      connection = AccountConnection.online;
+      _visibleTracks = null;
       jobs = [];
       await sync();
       await refreshJobs();
@@ -523,32 +652,55 @@ class MusicController extends ChangeNotifier {
     }
   });
 
-  Future<void> logout() => run(() async {
+  Future<void> logout() async {
+    if (_accountChanging) return;
     _accountChanging = true;
+    busy = true;
     try {
       stopWave();
       _sessionRevision++;
       _playRevision++;
+      final previous = session;
+      if (previous != null) await _vault.deferRevocation(previous);
+      final remoteLogout = api
+          .logout()
+          .timeout(const Duration(seconds: 5))
+          .catchError((Object _) {});
+      connection = AccountConnection.signedOut;
+      _visibleTracks = null;
+      await _vault.write(null);
+      notifyListeners();
       await playback.stop();
       current = null;
       queue.clear();
       try {
-        await api.logout();
+        await remoteLogout.timeout(const Duration(seconds: 5));
+        unawaited(
+          _vault
+              .flushRevocations(revoke: api.revokeSession)
+              .catchError((Object _) {}),
+        );
       } catch (_) {
         /* Local sign out also works offline. */
       }
       api.session = null;
       jobs = [];
-      await _secure.delete(key: 'oleniy.session');
+      await _vault.write(null);
+      connection = AccountConnection.signedOut;
+      _visibleTracks = null;
       await save();
     } finally {
       _accountChanging = false;
+      busy = false;
+      notifyListeners();
     }
-  });
+  }
 
   Future<void> sync() async {
     if (session == null) return;
     final revision = _sessionRevision;
+    if (!await checkConnection()) return;
+    if (revision != _sessionRevision) return;
     final remote = await api.tracks();
     final lists = await api.playlists();
     if (revision != _sessionRevision) return;
@@ -602,10 +754,12 @@ class MusicController extends ChangeNotifier {
     try {
       var old = displayTrack(track);
       if (old.kind == 'discovery') old = await resolveDiscovery(old);
-      if (old.kind == 'server') await api.favorite(old, !old.liked);
+      if (old.kind == 'server' && online) await api.favorite(old, !old.liked);
       _upsert(old.copyWith(liked: !old.liked));
       await save();
-      unawaited(api.recordWaveEvent(old, old.liked ? 'unlike' : 'like'));
+      if (online) {
+        unawaited(api.recordWaveEvent(old, old.liked ? 'unlike' : 'like'));
+      }
       notifyListeners();
     } catch (e) {
       report(e);
@@ -620,14 +774,20 @@ class MusicController extends ChangeNotifier {
       Playlist(
         id: 'local:${DateTime.now().microsecondsSinceEpoch}:${_localSequence++}',
         title: title.trim(),
+        scope: session?.scope ?? 'device',
       ),
     );
     await save();
     notifyListeners();
   }
 
+  bool canEditPlaylist(Playlist playlist) =>
+      playlist.id != 'demo' &&
+      !playlist.id.startsWith('server:') &&
+      (playlist.scope == 'device' || playlist.scope == session?.scope);
+
   Future<void> addToPlaylist(Playlist playlist, Track track) async {
-    if (playlist.scope != 'device') {
+    if (!canEditPlaylist(playlist)) {
       throw StateError('Серверные плейлисты доступны только для чтения');
     }
     _upsert(track);
@@ -640,7 +800,7 @@ class MusicController extends ChangeNotifier {
   }
 
   Future<void> removeFromPlaylist(Playlist playlist, Track track) async {
-    if (playlist.scope != 'device') return;
+    if (!canEditPlaylist(playlist)) return;
     final index = _playlists.indexWhere((p) => p.id == playlist.id);
     _playlists[index] = playlist.copyWith(
       trackIds: playlist.trackIds.where((id) => id != track.id).toList(),
@@ -650,13 +810,17 @@ class MusicController extends ChangeNotifier {
   }
 
   Future<void> deletePlaylist(Playlist playlist) async {
-    if (playlist.scope != 'device' || playlist.id == 'demo') return;
+    if (!canEditPlaylist(playlist)) return;
     _playlists.removeWhere((p) => p.id == playlist.id);
     await save();
     notifyListeners();
   }
 
   Future<void> searchCatalog(String query, {bool more = false}) async {
+    if (!online) {
+      report(StateError('Офлайн: доступны только скачанные треки'));
+      return;
+    }
     if (more && (catalogBusy || catalogNextOffset == null)) return;
     final revision = ++_catalogRevision;
     catalogBusy = true;
@@ -680,7 +844,10 @@ class MusicController extends ChangeNotifier {
       catalogNextOffset = page.nextOffset;
       catalogArtists = page.artists;
     } catch (e) {
-      if (revision == _catalogRevision) report(e);
+      if (revision == _catalogRevision) {
+        report(e);
+        if (requireAccount) unawaited(checkConnection());
+      }
     } finally {
       if (revision == _catalogRevision) {
         catalogBusy = false;
@@ -705,6 +872,10 @@ class MusicController extends ChangeNotifier {
   }
 
   Future<void> startWave({Track? seed}) async {
+    if (!online) {
+      report(StateError('Для «Моей волны» нужен интернет и вход в аккаунт'));
+      return;
+    }
     final revision = ++_waveRevision;
     _waveRefill = null;
     final playIntent = _playRevision;
@@ -895,6 +1066,7 @@ class MusicController extends ChangeNotifier {
   }
 
   Future<Track> resolveDiscovery(Track track) async {
+    if (!online) throw StateError('Офлайн: доступны только скачанные треки');
     for (final candidate in tracks.where(
       (t) => t.kind != 'discovery' && MusicMetadata.sameRecording(t, track),
     )) {
@@ -940,9 +1112,21 @@ class MusicController extends ChangeNotifier {
     bool keepWave = false,
   }) async {
     if (_closed || _accountChanging) return false;
+    if (!signedIn) {
+      report(StateError('Войдите в аккаунт'));
+      return false;
+    }
+    if (offlineOnly && (track.localPath == null || track.kind == 'demo')) {
+      report(StateError('Офлайн: этот трек не скачан'));
+      return false;
+    }
     if (!keepWave && (waveActive || waveLoading)) stopWave();
     playbackError = null;
-    final queueSnapshot = List<Track>.from(items);
+    final queueSnapshot = List<Track>.from(
+      offlineOnly
+          ? items.where((item) => item.localPath != null && item.kind != 'demo')
+          : items,
+    );
     final revision = ++_playRevision;
     try {
       var latest = displayTrack(track);
@@ -962,6 +1146,8 @@ class MusicController extends ChangeNotifier {
       Map<String, String> headers = {};
       if (latest.localPath != null && await File(latest.localPath!).exists()) {
         source = await encryptedAudio!.source(latest);
+      } else if (offlineOnly) {
+        throw StateError('Скачанный файл не найден на устройстве');
       } else if (latest.kind == 'demo') {
         final asset = latest.source.replaceFirst('asset:///', '');
         final file = File(p.join(store.directory.path, p.basename(asset)));
@@ -1001,7 +1187,11 @@ class MusicController extends ChangeNotifier {
         queue.add(latest);
       }
       current = latest;
-      await playback.open(latest, source, headers: headers);
+      await playback.open(
+        offlineOnly ? latest.copyWith(artwork: '') : latest,
+        source,
+        headers: headers,
+      );
       unawaited(_updatePlaybackArtwork(latest, revision));
       if (revision != _playRevision || _closed || _accountChanging) {
         return false;
@@ -1040,7 +1230,11 @@ class MusicController extends ChangeNotifier {
       if (_closed || _playRevision != revision || current?.id != track.id) {
         return;
       }
-      playback.updateMetadata(displayTrack(track), artworkPath: path);
+      final metadataTrack = displayTrack(track);
+      playback.updateMetadata(
+        offlineOnly ? metadataTrack.copyWith(artwork: '') : metadataTrack,
+        artworkPath: path,
+      );
     } catch (_) {
       /* Optional artwork never interrupts playback. */
     }
@@ -1059,6 +1253,9 @@ class MusicController extends ChangeNotifier {
 
   void _playbackFailed(Object error) {
     report(error);
+    if (requireAccount && current?.localPath == null) {
+      unawaited(checkConnection());
+    }
     if (_closed ||
         !waveActive ||
         current == null ||
@@ -1086,7 +1283,7 @@ class MusicController extends ChangeNotifier {
         current != null &&
         _lastSkippedRevision != _playRevision) {
       _lastSkippedRevision = _playRevision;
-      unawaited(api.recordWaveEvent(current!, 'skip'));
+      if (online) unawaited(api.recordWaveEvent(current!, 'skip'));
       final rejected = waveFeedback.recordSkip(current!);
       if (rejected != null) {
         waveStatus = 'Меняем исполнителя: $rejected';
@@ -1221,6 +1418,7 @@ class MusicController extends ChangeNotifier {
   }
 
   Future<void> importFiles({bool zip = false}) => run(() async {
+    if (!signedIn) throw StateError('Войдите в аккаунт');
     final result = await FilePicker.platform.pickFiles(
       allowMultiple: !zip,
       type: FileType.custom,
@@ -1249,6 +1447,7 @@ class MusicController extends ChangeNotifier {
           id: 'zip:${DateTime.now().microsecondsSinceEpoch}',
           title: p.basenameWithoutExtension(result.files.single.name),
           trackIds: imported.map((t) => t.id).toSet().toList(),
+          scope: session?.scope ?? 'device',
         ),
       );
     }
@@ -1271,6 +1470,9 @@ class MusicController extends ChangeNotifier {
 
   @visibleForTesting
   Future<void> commitOffline(Track track) async {
+    if (requireAccount && session != null && track.scope == 'device') {
+      track = track.copyWith(scope: session!.scope);
+    }
     track = await localMetadata.read(track);
     final originalPath = track.localPath;
     final existing = _tracksById[track.id];
@@ -1300,6 +1502,10 @@ class MusicController extends ChangeNotifier {
   }
 
   Future<void> searchTorrents(String query) async {
+    if (!online) {
+      report(StateError('Офлайн: поиск торрентов недоступен'));
+      return;
+    }
     final revision = ++_torrentRevision;
     torrentSearching = true;
     notifyListeners();
@@ -1317,6 +1523,7 @@ class MusicController extends ChangeNotifier {
   }
 
   Future<void> downloadTorrent(TorrentResult torrent) => run(() async {
+    if (!online) throw StateError('Офлайн: скачивание недоступно');
     final folder = Directory(p.join(store.directory.path, 'torrent-staging'));
     await folder.create(recursive: true);
     final staging = await folder.createTemp();
@@ -1340,6 +1547,7 @@ class MusicController extends ChangeNotifier {
             id: 'torrent:${torrent.infoHash}',
             title: torrent.title,
             trackIds: imported.map((t) => t.id).toSet().toList(),
+            scope: session?.scope ?? 'device',
           ),
         );
       }
@@ -1355,6 +1563,7 @@ class MusicController extends ChangeNotifier {
   }
 
   Future<void> download(Track track) => run(() async {
+    if (!online) throw StateError('Офлайн: скачивание недоступно');
     if (track.kind == 'demo' || track.localPath != null) return;
     if (track.status != 'ready') {
       throw StateError('Трек ещё обрабатывается на сервере');
@@ -1409,7 +1618,7 @@ class MusicController extends ChangeNotifier {
   });
 
   Future<void> refreshJobs() async {
-    if (session == null) return;
+    if (session == null || !online) return;
     final revision = _sessionRevision;
     try {
       final updated = await api.importJobs();
@@ -1459,6 +1668,7 @@ class MusicController extends ChangeNotifier {
     torrents.dispose();
     _timer?.cancel();
     _poll?.cancel();
+    _connectionTimer?.cancel();
     try {
       await _playerErrors?.cancel();
       if (persist) await save();

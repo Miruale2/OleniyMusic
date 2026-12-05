@@ -1,0 +1,136 @@
+name: Apple releases
+
+on:
+  push:
+    branches: [feat/server-roles-recommendations]
+    tags: ['android-v*']
+    paths:
+      - 'flutter/**'
+      - 'scripts/apple-release.py'
+      - 'scripts/wait-android-release.py'
+      - 'scripts/tests/test_apple_release.py'
+      - '.github/workflows/apple-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-releases
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos, ios]
+    steps:
+      - uses: actions/checkout@v5
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Verify source revision
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Check whether this platform is already published
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          version=$(python3 scripts/android-release.py metadata | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          existing=$(jq -r --arg tag "android-v$version" --arg name "Oleniy-Music-$version-$PLATFORM.json" \
+            '[.[][] | select(.tag_name == $tag) | .assets[] | select(.name == $name)] | length' "$RUNNER_TEMP/releases.json")
+          if [[ "$existing" -gt 0 ]]; then echo "build=false" >> "$GITHUB_OUTPUT"; else echo "build=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: subosito/flutter-action@v2
+        if: steps.existing.outputs.build == 'true'
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - name: Validate release helpers and Flutter
+        if: steps.existing.outputs.build == 'true'
+        run: |
+          python3 -m unittest discover -s scripts/tests -v
+          cd flutter
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
+      - name: Build macOS release
+        if: steps.existing.outputs.build == 'true' && matrix.platform == 'macos'
+        working-directory: flutter
+        run: flutter build macos --release
+      - name: Test native macOS playback
+        if: steps.existing.outputs.build == 'true' && matrix.platform == 'macos'
+        working-directory: flutter
+        # Test a separate debug bundle; the
+        # release directory itself is never uploaded without ditto packaging.
+        run: flutter test integration_test -d macos
+      - name: Build unsigned iPhone device app
+        if: steps.existing.outputs.build == 'true' && matrix.platform == 'ios'
+        working-directory: flutter
+        run: flutter build ios --release --no-codesign
+      - name: Package macOS ZIP and DMG
+        if: steps.existing.outputs.build == 'true' && matrix.platform == 'macos'
+        run: python3 scripts/apple-release.py package --platform macos --app 'flutter/build/macos/Build/Products/Release/Oleniy Music.app' --output apple-release
+      - name: Package iPhone IPA for user signing
+        if: steps.existing.outputs.build == 'true' && matrix.platform == 'ios'
+        run: python3 scripts/apple-release.py package --platform ios --app flutter/build/ios/iphoneos/Runner.app --output apple-release
+      - uses: actions/upload-artifact@v4
+        if: steps.existing.outputs.build == 'true'
+        with:
+          name: apple-${{ matrix.platform }}
+          path: apple-release/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Verify source revision
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Check for newly built Apple artifacts
+        id: artifacts
+        run: |
+          count=$(gh api "repos/$GH_REPO/actions/runs/${{ github.run_id }}/artifacts" \
+            --jq '[.artifacts[] | select(.name | startswith("apple-"))] | length')
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        if: steps.artifacts.outputs.count != '0'
+        with:
+          pattern: apple-*
+          path: apple-release
+          merge-multiple: true
+      - name: Append Apple assets without replacing Android files
+        if: steps.artifacts.outputs.count != '0'
+        run: |
+          python3 scripts/wait-android-release.py
+          for platform in macos ios; do
+            if compgen -G "apple-release/*-$platform.json" > /dev/null; then
+              python3 scripts/apple-release.py publish --platform "$platform" --output apple-release
+            fi
+          done

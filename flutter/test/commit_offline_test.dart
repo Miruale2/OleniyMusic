@@ -30,7 +30,7 @@ void main() {
   setUp(() async {
     root = await Directory.systemTemp.createTemp('commit-offline-test-');
     store = LibraryStore(Directory(p.join(root.path, 'library')));
-    c = MusicController(store, FakePlayback());
+    c = MusicController(store, FakePlayback(), requireAccount: false);
     c.localMetadata = LocalMetadata(store.directory);
     c.encryptedAudio = EncryptedAudio(store.directory, key);
   });

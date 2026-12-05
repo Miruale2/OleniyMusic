@@ -1,0 +1,263 @@
+name: Android APK releases
+
+on:
+  push:
+    branches: [feat/server-roles-recommendations]
+    tags: ['android-v*']
+    paths:
+      - 'flutter/**'
+      - 'scripts/android-release.py'
+      - 'scripts/verify-media-apk.py'
+      - '.github/workflows/android-release.yml'
+  workflow_dispatch:
+    inputs:
+      verify_only:
+        description: 'Compile and audit an APK without publishing/replacing a release'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-releases
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build_number: ${{ steps.version.outputs.build_number }}
+      tag: ${{ steps.version.outputs.tag }}
+      publish: ${{ steps.existing.outputs.publish }}
+      build: ${{ steps.existing.outputs.build }}
+    steps:
+      - uses: actions/checkout@v5
+        env:
+          # This repository uses SHA-256 Git objects, not the SHA-1 default.
+          GIT_DEFAULT_HASH: sha256
+        with:
+          # Fetch an advertised ref; verify the SHA below to detect a race.
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Verify revision
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Validate version and tag
+        id: version
+        run: python3 scripts/android-release.py metadata --github-output "$GITHUB_OUTPUT"
+      - name: Do not overwrite a published release
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERIFY_ONLY: ${{ inputs.verify_only || vars.ANDROID_VERIFY_ONLY || false }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.draft == false) | .tag_name' > "$RUNNER_TEMP/published-tags"
+          if [[ "$VERIFY_ONLY" == true ]]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Verification build only; existing release assets remain unchanged." >> "$GITHUB_STEP_SUMMARY"
+          elif grep -Fxq "$TAG" "$RUNNER_TEMP/published-tags"; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Release $TAG exists; bump version AND build number for a new APK." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            # Validate upgrade ordering against the last stable APK's metadata.
+            # No release yet is fine; a missing/corrupt existing manifest is not.
+            gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+              --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
+              > "$RUNNER_TEMP/stable-tags"
+            if [[ -s "$RUNNER_TEMP/stable-tags" ]]; then
+              previous=$(head -n 1 "$RUNNER_TEMP/stable-tags")
+              mkdir -p "$RUNNER_TEMP/previous-release"
+              gh release download "$previous" --pattern "Oleniy-Music-${previous#android-v}.json" \
+                --dir "$RUNNER_TEMP/previous-release"
+              mapfile -t manifests < <(find "$RUNNER_TEMP/previous-release" -maxdepth 1 -name '*.json')
+              test "${#manifests[@]}" -eq 1
+              python3 scripts/android-release.py metadata --previous-manifest "${manifests[0]}"
+            fi
+          fi
+
+  apk:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      JAVA_TOOL_OPTIONS: -Djdk.tls.client.protocols=TLSv1.2
+      ANDROID_BUILD_TOOLS_VERSION: '36.0.0'
+      OLENIY_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+      OLENIY_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      OLENIY_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+    steps:
+      - uses: actions/checkout@v5
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Verify revision
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Restore persistent signing key (never generate a new CI key)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          OLENIY_KEYSTORE: ${{ runner.temp }}/oleniy-release.jks
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_BASE64" || -z "$OLENIY_STORE_PASSWORD" ||
+                -z "$OLENIY_KEY_ALIAS" || -z "$OLENIY_KEY_PASSWORD" ||
+                -z "$ANDROID_CERT_SHA256" ]]; then
+            echo "::error::Configure four ANDROID_* signing secrets and ANDROID_CERT_SHA256 variable. See RELEASING.md. A new CI debug key would break updates."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$OLENIY_KEYSTORE"
+          test -s "$OLENIY_KEYSTORE"
+          echo "OLENIY_KEYSTORE=$OLENIY_KEYSTORE" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify restored signing certificate before building
+        run: |
+          set -euo pipefail
+          actual=$(keytool -exportcert -keystore "$OLENIY_KEYSTORE" \
+            -alias "$OLENIY_KEY_ALIAS" -storepass:env OLENIY_STORE_PASSWORD \
+            | sha256sum | cut -d' ' -f1)
+          [[ "$actual" == "$ANDROID_CERT_SHA256" ]] || {
+            echo "::error::Restored keystore certificate does not match ANDROID_CERT_SHA256"
+            exit 1
+          }
+      - uses: android-actions/setup-android@v3
+        with:
+          # The action's default includes the removed legacy SDK "tools".
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358 cmake;3.22.1'
+          log-accepted-android-sdk-licenses: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - name: Release helper tests
+        run: python3 -m unittest discover -s scripts/tests -v
+      - name: Analyze and test Flutter
+        working-directory: flutter
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
+      - name: Build signed release APK
+        working-directory: flutter
+        run: flutter build apk --release
+      - name: Finalize APK signature with the persisted key
+        run: |
+          set -euo pipefail
+          signer="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/apksigner"
+          # Gradle/runner defaults must never choose the distributable signer.
+          # Passwords are passed by environment references, not CLI values.
+          "$signer" sign --ks "$OLENIY_KEYSTORE" --ks-key-alias "$OLENIY_KEY_ALIAS" \
+            --ks-pass env:OLENIY_STORE_PASSWORD --key-pass env:OLENIY_KEY_PASSWORD \
+            --out "$RUNNER_TEMP/oleniy-release-signed.apk" \
+            flutter/build/app/outputs/flutter-apk/app-release.apk
+          "$signer" verify --verbose --print-certs "$RUNNER_TEMP/oleniy-release-signed.apk"
+      - name: Android media service regressions
+        working-directory: flutter/android
+        run: ./gradlew --no-daemon :audio_service:testDebugUnitTest
+      - name: Verify and package final APK
+        run: |
+          python3 scripts/android-release.py package \
+            --apk "$RUNNER_TEMP/oleniy-release-signed.apk" \
+            --output release \
+            --certificate "$ANDROID_CERT_SHA256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ needs.prepare.outputs.version }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove signing key
+        if: always()
+        run: rm -f "${OLENIY_KEYSTORE:-$RUNNER_TEMP/oleniy-release.jks}"
+
+  publish:
+    needs: [prepare, apk]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: ${{ github.sha }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-${{ needs.prepare.outputs.version }}
+          path: release
+      - name: Publish only after all assets are uploaded
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" > releases.json
+          state=$(jq -sr --arg tag "$TAG" \
+            '[.[][] | select(.tag_name == $tag)][0] | if . == null then "missing" elif .draft then "draft" else "published" end' releases.json)
+          if [[ "$state" == published ]]; then
+            echo "Already published $TAG; nothing to replace." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Resolve or create the tag first. Creating a release with a raw
+          # target_commitish can fail for SHA-256 repositories; it must never
+          # silently fall back to the default branch.
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" > refs.json
+          sha=$(jq -r --arg ref "refs/tags/$TAG" '.[] | select(.ref == $ref) | .object.sha' refs.json)
+          type=$(jq -r --arg ref "refs/tags/$TAG" '.[] | select(.ref == $ref) | .object.type' refs.json)
+          if [[ -z "$sha" ]]; then
+            gh api --method POST "repos/$GH_REPO/git/refs" \
+              -f "ref=refs/tags/$TAG" -f "sha=$TARGET" --silent
+          else
+            for _ in {1..10}; do
+              [[ "$type" == tag ]] || break
+              gh api "repos/$GH_REPO/git/tags/$sha" > tag.json
+              sha=$(jq -r .object.sha tag.json)
+              type=$(jq -r .object.type tag.json)
+            done
+            [[ "$type" == commit && "$sha" == "$TARGET" ]] || {
+              echo "::error::Existing tag $TAG does not point to this build's source"
+              exit 1
+            }
+          fi
+          if [[ "$state" == missing ]]; then
+            gh api --method POST "repos/$GH_REPO/releases" \
+              -f "tag_name=$TAG" -f "name=Олений Music $VERSION" \
+              -F draft=true -F generate_release_notes=true > created.json
+            release_id=$(jq -r .id created.json)
+          else
+            release_id=$(jq -sr --arg tag "$TAG" \
+              '[.[][] | select(.tag_name == $tag)][0].id' releases.json)
+          fi
+          gh release upload "$TAG" release/* --clobber
+          # Draft releases are looked up by ID, not /releases/tags (404).
+          gh api "repos/$GH_REPO/releases/$release_id" > uploaded.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          assets = {a["name"]: a["size"] for a in json.load(open("uploaded.json"))["assets"]}
+          for path in Path("release").iterdir():
+              if path.is_file() and assets.get(path.name) != path.stat().st_size:
+                  raise SystemExit(f"Incomplete upload: {path.name}; leaving draft")
+          PY
+          gh api --method PATCH "repos/$GH_REPO/releases/$release_id" \
+            -F draft=false -f make_latest=true --jq .html_url >> "$GITHUB_STEP_SUMMARY"

@@ -18,6 +18,8 @@ android/local.properties
 *.encoding.m4a
 *.jks
 *.keystore
+*.p12
+*.mobileprovision
 .idea/
 *.iml
 .DS_Store

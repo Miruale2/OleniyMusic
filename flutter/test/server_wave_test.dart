@@ -36,6 +36,53 @@ http.Response _json(Object data, [int status = 200]) => http.Response(
 
 void main() {
   test(
+    'refresh reads current role and consent without replacing credentials',
+    () async {
+      final transport = MockClient((request) async {
+        expect(request.url.path, '/api/auth/me');
+        expect(request.headers['authorization'], 'Bearer private-token');
+        return _json({
+          'id': _account.userId,
+          'email': 'renamed@example.com',
+          'display_name': 'Администратор',
+          'role': 'admin',
+          'settings': {'recommendations_consent': false},
+        });
+      });
+      addTearDown(transport.close);
+      final api = ApiClient(client: transport, session: _account);
+      final refreshed = await api.refreshSession();
+      expect(refreshed.role, 'admin');
+      expect(refreshed.email, 'renamed@example.com');
+      expect(refreshed.recommendationsConsent, isFalse);
+      expect(refreshed.token, _account.token);
+      expect(refreshed.base, _account.base);
+    },
+  );
+  test('revoked credentials clear the cached session on refresh', () async {
+    final transport = MockClient(
+      (_) async => _json({'detail': 'Expired'}, 401),
+    );
+    addTearDown(transport.close);
+    final api = ApiClient(client: transport, session: _account);
+    await expectLater(api.refreshSession(), throwsA(isA<ApiException>()));
+    expect(api.session, isNull);
+  });
+  test('refresh cannot attach metadata from another account', () async {
+    final transport = MockClient(
+      (_) async => _json({
+        'id': 'another-user',
+        'email': 'other@example.com',
+        'display_name': 'Другой',
+        'role': 'admin',
+      }),
+    );
+    addTearDown(transport.close);
+    final api = ApiClient(client: transport, session: _account);
+    await expectLater(api.refreshSession(), throwsA(isA<ApiException>()));
+    expect(api.session, same(_account));
+  });
+  test(
     'role and consent survive sessions; legacy sessions default to user',
     () {
       expect(

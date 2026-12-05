@@ -24,6 +24,16 @@ func (s *Store) OwnedTrack(ctx context.Context, id, owner string) (domain.Track,
 	return ScanTrack(s.DB.QueryRowContext(ctx, "SELECT "+TrackColumns+" FROM tracks t WHERE t.id=$1 AND t.owner_id=$2", id, owner))
 }
 func InsertTrack(ctx context.Context, tx *sql.Tx, t domain.Track) error {
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(726043323)"); err != nil {
+		return err
+	}
+	var used int64
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(original_bytes+encoded_bytes),0) FROM tracks").Scan(&used); err != nil {
+		return err
+	}
+	if used+t.OriginalBytes > 20<<30 {
+		return fmt.Errorf("shared media quota exceeded")
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO tracks(id,owner_id,title,artist,album,status,bitrate,duration_ms,original_bytes,encoded_bytes,attempts,error,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,0,$8,0,0,'',$9)`, t.ID, t.OwnerID, t.Title, t.Artist, t.Album, t.Status, t.Bitrate, t.OriginalBytes, time.Now().UTC())
 	return err
 }

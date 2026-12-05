@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"mime/multipart"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,36 +20,167 @@ import (
 
 var allowed = map[string]bool{".mp3": true, ".wav": true, ".flac": true, ".aac": true, ".m4a": true, ".ogg": true, ".opus": true, ".webm": true, ".aiff": true, ".wma": true}
 
-func (s *Server) multipart(w http.ResponseWriter, r *http.Request, limit int64) (multipart.File, *multipart.FileHeader, error) {
-	if limit > 0 {
-		r.Body = http.MaxBytesReader(w, r.Body, limit+1024*1024)
+// Bounded streaming directly to the media volume, never ParseMultipartForm:
+// /tmp is a 16 MiB tmpfs on the VPS and cannot hold multi-GiB archives.
+// One upload at a time also bounds disk/CPU competition on a shared host.
+var uploadSlot = make(chan struct{}, 1)
+
+type uploadStage struct {
+	Path, Name string
+	Size       int64
+	Fields     url.Values
+}
+
+func (s *uploadStage) close() {
+	if s.Path != "" {
+		_ = os.Remove(s.Path)
 	}
-	if err := r.ParseMultipartForm(1024 * 1024); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			return nil, nil, problem(413, "Превышен настроенный администратором лимит")
+}
+func (s *Server) stageUpload(w http.ResponseWriter, r *http.Request, limit int64) (stage *uploadStage, err error) {
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Now().Add(30 * time.Minute))
+	defer controller.SetReadDeadline(time.Time{})
+	if limit <= 0 {
+		limit = 512 << 20
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit+(1<<20))
+	if err = os.MkdirAll(s.Config.MediaRoot, 0700); err != nil {
+		return nil, err
+	}
+	reader, e := r.MultipartReader()
+	if e != nil {
+		return nil, problem(422, "Некорректная загрузка")
+	}
+	stage = &uploadStage{Fields: url.Values{}}
+	defer func() {
+		if err != nil {
+			stage.close()
 		}
-		return nil, nil, problem(422, "Некорректная загрузка")
+	}()
+	totalFields := 0
+	parts := 0
+	for {
+		part, e := reader.NextPart()
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			return stage, problem(422, "Некорректный multipart")
+		}
+		parts++
+		if parts > 20 || len(part.FormName()) > 64 {
+			return stage, problem(413, "Слишком много полей загрузки")
+		}
+		if part.FileName() == "" {
+			data, e := io.ReadAll(io.LimitReader(part, 8193))
+			totalFields += len(data)
+			if e != nil || len(data) > 8192 || totalFields > 32768 || len(stage.Fields) > 16 {
+				return stage, problem(413, "Слишком большие поля загрузки")
+			}
+			part.Close()
+			stage.Fields.Set(part.FormName(), string(data))
+			continue
+		}
+		if part.FormName() != "file" || stage.Path != "" {
+			return stage, problem(422, "Нужен ровно один аудиофайл или архив")
+		}
+		file, e := os.CreateTemp(s.Config.MediaRoot, ".multipart-*")
+		if e != nil {
+			part.Close()
+			return stage, e
+		}
+		stage.Path = file.Name()
+		stage.Name = part.FileName()
+		buf := make([]byte, 256*1024)
+		checkAt := int64(0)
+		for {
+			n, readErr := part.Read(buf)
+			if n > 0 {
+				stage.Size += int64(n)
+				if stage.Size > limit {
+					err = problem(413, "Превышен лимит файла")
+					break
+				}
+				if stage.Size >= checkAt {
+					free, spaceErr := media.FreeSpace(s.Config.MediaRoot)
+					if spaceErr != nil {
+						err = spaceErr
+						break
+					}
+					if free < 2<<30 {
+						err = problem(507, "Недостаточно свободного места")
+						break
+					}
+					checkAt = stage.Size + (4 << 20)
+				}
+				if _, err = file.Write(buf[:n]); err != nil {
+					break
+				}
+			}
+			if readErr == io.EOF {
+				break
+			}
+			if readErr != nil {
+				err = problem(422, "Загрузка прервана")
+				break
+			}
+			if r.Context().Err() != nil {
+				err = r.Context().Err()
+				break
+			}
+		}
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return stage, err
+		}
+		part.Close()
 	}
-	f, h, err := r.FormFile("file")
+	if stage.Path == "" || stage.Size == 0 {
+		return stage, problem(422, "Файл пуст")
+	}
+	return stage, nil
+}
+
+func (s *Server) uploadAdmission(r *http.Request, u domain.User) (func(), error) {
+	select {
+	case uploadSlot <- struct{}{}:
+	default:
+		return nil, problem(429, "Другая загрузка уже идёт. Повторите позже")
+	}
+	release := func() { <-uploadSlot }
+	var used int64
+	var pending int
+	err := s.Store.DB.QueryRowContext(r.Context(), `SELECT COALESCE(SUM(original_bytes+encoded_bytes),0) FROM tracks`).Scan(&used)
+	if err == nil {
+		err = s.Store.DB.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM import_jobs WHERE status IN ('queued','running','waiting')").Scan(&pending)
+	}
 	if err != nil {
-		return nil, nil, problem(422, "Выберите файл")
+		release()
+		return nil, err
 	}
-	return f, h, nil
+	if used >= 20<<30 || pending >= 2 {
+		release()
+		return nil, problem(429, "Лимит хранилища или активных импортов достигнут")
+	}
+	return release, nil
 }
 func (s *Server) upload(w http.ResponseWriter, r *http.Request, u domain.User) error {
-	f, h, err := s.multipart(w, r, s.Config.MaxUploadBytes)
-	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
-	}
+	release, err := s.uploadAdmission(r, u)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	if !allowed[strings.ToLower(filepath.Ext(h.Filename))] {
+	defer release()
+	stage, err := s.stageUpload(w, r, s.Config.MaxUploadBytes)
+	if err != nil {
+		return err
+	}
+	defer stage.close()
+	if !allowed[strings.ToLower(filepath.Ext(stage.Name))] {
 		return problem(415, "Выберите аудиофайл: MP3, FLAC, WAV, M4A, Ogg или Opus")
 	}
-	title, artist := r.FormValue("title"), r.FormValue("artist")
+	title, artist := stage.Fields.Get("title"), stage.Fields.Get("artist")
 	if !validString(title, 1, 200) || !validString(artist, 0, 200) || strings.TrimSpace(title) == "" {
 		return problem(422, "Введите название")
 	}
@@ -59,7 +190,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request, u domain.User) e
 		artist = "Неизвестный исполнитель"
 	}
 	bitrate := 96
-	if raw := r.FormValue("bitrate"); raw != "" {
+	if raw := stage.Fields.Get("bitrate"); raw != "" {
 		bitrate, err = strconv.Atoi(raw)
 		if err != nil {
 			return problem(422, "Некорректный битрейт")
@@ -69,23 +200,12 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request, u domain.User) e
 		return problem(422, "Допустимый битрейт Opus: 64, 96, 128, 160, 192")
 	}
 	id := domain.ID()
-	temp, _ := media.Path(s.Config.MediaRoot, id, ".upload")
 	target, _ := media.Path(s.Config.MediaRoot, id, ".source")
 	if err = os.MkdirAll(s.Config.MediaRoot, 0700); err != nil {
 		return err
 	}
-	defer os.Remove(temp)
-	n, err := media.Save(f, temp, s.Config.MaxUploadBytes)
-	if errors.Is(err, media.ErrTooLarge) {
-		return problem(413, "Превышен настроенный администратором лимит")
-	}
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return problem(422, "Файл пуст")
-	}
-	if err = os.Rename(temp, target); err != nil {
+	n := stage.Size
+	if err = os.Rename(stage.Path, target); err != nil {
 		return err
 	}
 	t := domain.Track{ID: id, OwnerID: u.ID, Title: title, Artist: artist, Album: "", Status: "queued", Bitrate: bitrate, OriginalBytes: n}
@@ -98,36 +218,33 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request, u domain.User) e
 	return nil
 }
 func (s *Server) archive(w http.ResponseWriter, r *http.Request, u domain.User) error {
-	f, h, err := s.multipart(w, r, 0)
-	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
-	}
+	release, err := s.uploadAdmission(r, u)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	if strings.ToLower(filepath.Ext(h.Filename)) != ".zip" {
+	defer release()
+	stage, err := s.stageUpload(w, r, 8<<30)
+	if err != nil {
+		return err
+	}
+	defer stage.close()
+	if strings.ToLower(filepath.Ext(stage.Name)) != ".zip" {
 		return problem(415, "Выберите ZIP с MP3")
 	}
-	name := r.FormValue("playlist_name")
+	name := stage.Fields.Get("playlist_name")
 	if !validString(name, 0, 200) {
 		return problem(422, "Слишком длинное название")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
-		name = domain.Clip(strings.TrimSuffix(h.Filename, filepath.Ext(h.Filename)), 200)
+		name = domain.Clip(strings.TrimSuffix(stage.Name, filepath.Ext(stage.Name)), 200)
 	}
 	id := domain.ID()
-	temp, _ := media.Path(s.Config.MediaRoot, id, ".upload")
 	target, _ := media.Path(s.Config.MediaRoot, id, ".zip")
 	if err = os.MkdirAll(s.Config.MediaRoot, 0700); err != nil {
 		return err
 	}
-	defer os.Remove(temp)
-	if _, err = media.Save(f, temp, 0); err != nil {
-		return err
-	}
-	if err = os.Rename(temp, target); err != nil {
+	if err = os.Rename(stage.Path, target); err != nil {
 		return err
 	}
 	payload, _ := json.Marshal(map[string]string{"name": name})

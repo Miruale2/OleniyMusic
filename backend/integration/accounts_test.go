@@ -54,6 +54,18 @@ func TestRolesConsentAndAdministration(t *testing.T) {
 	boss.request("DELETE", "/api/admin/users/"+boss.owner, nil, true, 403)
 	boss.request("PUT", uri+"/role", map[string]string{"role": "user"}, true, 200)
 	user.request("GET", "/api/admin/users", nil, true, 403)
+	user.request("POST", "/api/moderation/reports", map[string]string{"user_id": boss.owner, "reason": "Права уже сняты"}, true, 403)
+	demoted := decode[map[string]any](t, user.request("GET", "/api/auth/me", nil, true, 200))
+	if demoted["role"] != "user" {
+		t.Fatal("demotion not reflected in existing session", demoted["role"])
+	}
+	// Deletion applies to junior admins too, but never to an administrator.
+	juniorToDelete := setup(t, db)
+	juniorURI := "/api/admin/users/" + juniorToDelete.owner
+	boss.request("PUT", juniorURI+"/role", map[string]string{"role": "junior_admin"}, true, 200)
+	juniorToDelete.request("GET", "/api/admin/users", nil, true, 200)
+	boss.request("DELETE", juniorURI, nil, true, 200)
+	juniorToDelete.request("GET", "/api/auth/me", nil, true, 401)
 	// Blocking revokes all sessions, even after unblocking.
 	boss.request("PATCH", uri, map[string]bool{"disabled": true}, true, 200)
 	user.request("GET", "/api/auth/me", nil, true, 401)

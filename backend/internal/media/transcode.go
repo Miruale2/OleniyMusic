@@ -70,7 +70,7 @@ func (t *Transcoder) Process(ctx context.Context, id string, bitrate int) error 
 	duration, _, processErr := Probe(ctx, source)
 	if processErr == nil {
 		runCtx, cancel := context.WithTimeout(ctx, 90*time.Minute)
-		cmd := exec.CommandContext(runCtx, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file,pipe", "-format_whitelist", formats, "-i", source, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1", "-ac", "2", "-ar", "48000", "-c:a", "libopus", "-b:a", strconv.Itoa(bitrate)+"k", "-vbr", "on", "-compression_level", "10", "-application", "audio", "-f", "opus", temp)
+		cmd := exec.CommandContext(runCtx, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file,pipe", "-format_whitelist", formats, "-i", source, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1", "-ac", "2", "-ar", "48000", "-c:a", "libopus", "-threads", "1", "-b:a", strconv.Itoa(bitrate)+"k", "-vbr", "on", "-compression_level", "10", "-application", "audio", "-f", "opus", temp)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8"}
 		cmd.Stderr = &boundedBuffer{}
 		processErr = cmd.Run()

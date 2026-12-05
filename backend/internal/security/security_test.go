@@ -2,6 +2,7 @@ package security
 
 import (
 	"encoding/base64"
+	"strings"
 	"testing"
 )
 
@@ -13,6 +14,38 @@ func TestPythonPasswordCompatibility(t *testing.T) {
 	hash, err := PasswordHash("new-password")
 	if err != nil || !PasswordMatches("new-password", hash) {
 		t.Fatal(err)
+	}
+}
+func TestArgon2ProfileRejectsUnboundedWorkFactors(t *testing.T) {
+	hash, err := PasswordHash("bounded-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(hash, "$argon2id$") || PasswordMatches("wrong", hash) {
+		t.Fatal("Argon2 validation")
+	}
+	for _, bad := range []string{
+		strings.Replace(hash, "m=19456", "m=2147483647", 1),
+		strings.Replace(hash, "t=2", "t=100000000", 1),
+		strings.Replace(hash, "v=19", "v=16", 1),
+		hash + "$unexpected",
+	} {
+		if PasswordMatches("bounded-password", bad) {
+			t.Fatal("unsafe work factor accepted")
+		}
+	}
+}
+func BenchmarkPasswordVerification(b *testing.B) {
+	hash, err := PasswordHash("benchmark-test-password")
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if !PasswordMatches("benchmark-test-password", hash) {
+			b.Fatal("verification failed")
+		}
 	}
 }
 func TestPythonFernetCompatibility(t *testing.T) {

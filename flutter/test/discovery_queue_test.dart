@@ -30,7 +30,7 @@ class FixturePlayback implements Playback {
 }
 
 class QueueController extends MusicController {
-  QueueController(super.store, super.playback);
+  QueueController(super.store, super.playback) : super(requireAccount: false);
   final attempted = <String>[];
   @override
   Future<bool> play(
@@ -65,7 +65,8 @@ class MatchCatalog extends PublicCatalog {
 }
 
 class SourcesController extends MusicController {
-  SourcesController(super.store, super.playback, {super.catalog});
+  SourcesController(super.store, super.playback, {super.catalog})
+    : super(requireAccount: false);
   @override
   List<Track> get tracks => const [
     Track(

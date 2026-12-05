@@ -2,6 +2,10 @@
 	admin off
 	servers {
 		protocols h1 h2
+		timeouts {
+			read_header 10s
+			idle 60s
+		}
 	}
 }
 {$OLENIY_SITE_ADDRESS:http://:80} {

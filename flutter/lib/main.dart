@@ -9,6 +9,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'app_theme.dart';
 import 'controller.dart';
 import 'models.dart';
+import 'widgets/account_dialog.dart';
+import 'widgets/account_boundary.dart';
 import 'widgets/artwork.dart';
 import 'widgets/discovery_page.dart';
 import 'widgets/mobile_player.dart';
@@ -115,7 +117,10 @@ class OleniyApp extends StatelessWidget {
         locale: const Locale('ru'),
         supportedLocales: const [Locale('ru'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: MusicShell(controller: controller),
+        home: AccountBoundary(
+          controller: controller,
+          child: MusicShell(controller: controller),
+        ),
       ),
     ),
   );
@@ -280,9 +285,7 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
   }
 
   Future<void> addToPlaylist(Track track) async {
-    final local = c.playlists
-        .where((p) => p.scope == 'device' && p.id != 'demo')
-        .toList();
+    final local = c.playlists.where(c.canEditPlaylist).toList();
     final selected = await showDialog<Playlist>(
       context: context,
       builder: (context) => SimpleDialog(
@@ -761,7 +764,7 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
                         selectedPlaylist = p;
                         showAlbums = false;
                       }),
-                      onDeleted: p.scope == 'device' && p.id != 'demo'
+                      onDeleted: c.canEditPlaylist(p)
                           ? () => c.deletePlaylist(p)
                           : null,
                     ),
@@ -936,9 +939,7 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
                       value: 'download',
                       child: Text('Скачать для офлайн'),
                     ),
-                  if (playlist != null &&
-                      playlist.scope == 'device' &&
-                      playlist.id != 'demo')
+                  if (playlist != null && c.canEditPlaylist(playlist))
                     const PopupMenuItem(
                       value: 'remove',
                       child: Text('Убрать из плейлиста'),
@@ -1289,13 +1290,13 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
         ),
       ),
       const SizedBox(height: 28),
-      Text('Свой сервер', style: Theme.of(context).textTheme.titleLarge),
+      Text('Аккаунт', style: Theme.of(context).textTheme.titleLarge),
       const SizedBox(height: 12),
       if (c.session == null)
         Card(
           child: ListTile(
             leading: const Icon(Icons.cloud_outlined),
-            title: const Text('Подключить сервер'),
+            title: const Text('Войти или зарегистрироваться'),
             subtitle: const Text(
               'Вход, синхронизация библиотеки и импорт Яндекс Музыки',
             ),
@@ -1309,7 +1310,7 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
             children: [
               ListTile(
                 leading: const Icon(Icons.cloud_done_outlined),
-                title: Text(c.session!.base),
+                title: Text(c.session!.displayName),
                 subtitle: Text(
                   '${c.session!.email} · ${switch (c.session!.role) {
                     'admin' => 'Администратор',
@@ -1427,7 +1428,7 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
           ),
       ],
       const SizedBox(height: 32),
-      const Text('Олений Music · Flutter 1.3.8'),
+      const Text('Олений Music · Flutter 1.4.0'),
       const SizedBox(height: 6),
       const Text('Android · iOS · macOS · Windows'),
       const SizedBox(height: 24),
@@ -1521,92 +1522,16 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
   }
 
   Future<void> showLogin() async {
-    final base = TextEditingController(text: 'https://music.oleny.fun');
-    final email = TextEditingController();
-    final password = TextEditingController();
-    final name = TextEditingController();
-    bool register = false;
-    final result = await showDialog<bool>(
+    final result = await showDialog<AccountCredentials>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(register ? 'Создать аккаунт' : 'Подключить сервер'),
-          content: SizedBox(
-            width: 400,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: base,
-                    keyboardType: TextInputType.url,
-                    decoration: const InputDecoration(
-                      labelText: 'Адрес сервера',
-                      hintText: 'https://music.example.com',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: email,
-                    keyboardType: TextInputType.emailAddress,
-                    decoration: const InputDecoration(labelText: 'Email'),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: password,
-                    obscureText: true,
-                    decoration: const InputDecoration(labelText: 'Пароль'),
-                  ),
-                  if (register) ...[
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: name,
-                      decoration: const InputDecoration(labelText: 'Имя'),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  TextButton(
-                    onPressed: () => setDialogState(() => register = !register),
-                    child: Text(
-                      register ? 'Уже есть аккаунт' : 'Зарегистрироваться',
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Отмена'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (email.text.trim().isNotEmpty &&
-                    password.text.isNotEmpty &&
-                    (!register || name.text.trim().isNotEmpty)) {
-                  Navigator.pop(context, true);
-                }
-              },
-              child: Text(register ? 'Создать' : 'Войти'),
-            ),
-          ],
-        ),
-      ),
+      builder: (context) => const AccountDialog(),
     );
-    final values = [base.text, email.text, password.text, name.text];
-    Future<void>.delayed(const Duration(seconds: 1), () {
-      base.dispose();
-      email.dispose();
-      password.dispose();
-      name.dispose();
-    });
-    if (result == true) {
+    if (result != null && mounted) {
       await c.authenticate(
-        values[0],
-        values[1],
-        values[2],
-        register ? values[3] : null,
+        result.base,
+        result.email,
+        result.password,
+        result.name,
       );
     }
   }

@@ -37,7 +37,7 @@ void main() {
     );
     final store = LibraryStore(directory);
     final playback = await Playback.create();
-    final controller = MusicController(store, playback);
+    final controller = MusicController(store, playback, requireAccount: false);
     try {
       final png = base64Decode(
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC',

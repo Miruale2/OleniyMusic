@@ -38,6 +38,8 @@ func (e apiError) Error() string              { return e.detail }
 func problem(status int, detail string) error { return apiError{status, detail} }
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
@@ -49,6 +51,9 @@ func respondError(w http.ResponseWriter, err error) {
 	writeJSON(w, e.status, map[string]string{"detail": e.detail})
 }
 func decodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Now().Add(15 * time.Second))
+	defer controller.SetReadDeadline(time.Time{})
 	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
 	d := json.NewDecoder(r.Body)
 	if err := d.Decode(v); err != nil {
@@ -91,18 +96,13 @@ func (s *Server) currentUser(r *http.Request) (domain.User, error) {
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || len(parts[1]) == 0 || len(parts[1]) > 512 {
 		return u, problem(401, "Войдите в аккаунт")
 	}
-	var expires time.Time
-	var userID string
-	err := s.Store.DB.QueryRowContext(r.Context(), "SELECT user_id,expires_at FROM auth_sessions WHERE digest=$1", security.Digest(parts[1])).Scan(&userID, &expires)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !expires.After(time.Now().UTC()) {
+	err := s.Store.DB.QueryRowContext(r.Context(), `SELECT u.id,u.email,u.display_name,u.password_hash,u.role,u.disabled,u.settings,COALESCE(a.refresh_digest,'')
+FROM auth_sessions a JOIN users u ON u.id=a.user_id WHERE a.digest=$1 AND a.expires_at>CURRENT_TIMESTAMP`, security.Digest(parts[1])).Scan(&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash, &u.Role, &u.Disabled, &u.Settings, &u.SessionKey)
+	if errors.Is(err, sql.ErrNoRows) {
 		return u, problem(401, "Сеанс истёк. Войдите ещё раз")
 	}
 	if err != nil {
 		return u, err
-	}
-	err = s.Store.DB.QueryRowContext(r.Context(), "SELECT id,email,display_name,password_hash,role,disabled,settings FROM users WHERE id=$1", userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash, &u.Role, &u.Disabled, &u.Settings)
-	if errors.Is(err, sql.ErrNoRows) {
-		return u, problem(401, "Аккаунт не найден")
 	}
 	if u.Disabled {
 		return u, problem(401, "Аккаунт заблокирован")
@@ -129,6 +129,8 @@ func (s *Server) Handler(service string) http.Handler {
 		add("POST /api/auth/login", s.login, false)
 		add("GET /api/auth/me", s.me, true)
 		add("POST /api/auth/logout", s.logout, true)
+		add("POST /api/auth/refresh", s.refresh, false)
+		add("POST /api/auth/revoke", s.revoke, false)
 		add("PATCH /api/auth/settings", s.updateSettings, true)
 		s.adminRoutes(add)
 	}
@@ -153,7 +155,7 @@ func (s *Server) Handler(service string) http.Handler {
 		add("POST /api/upload/imports/{job_id}/cancel", s.cancel, true)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { respondError(w, problem(404, "Not Found")) })
-	return mux
+	return bounded(mux)
 }
 
 var dummyOnce sync.Once

@@ -44,21 +44,32 @@ async function users() {
     if (account.role === 'admin') {
       row.append(action('Аккаунт и треки', () => detail(user.id)));
       if (user.role !== 'admin') {
-        for (const role of ['user', 'admin']) row.append(action(`Роль: ${role}`, async () => {
-          if (!confirm(`Назначить роль ${role} для ${user.display_name}?`)) return;
-          await api(`/api/admin/users/${user.id}/role`, 'PUT', {role}); await users();
+        if (user.role === 'junior_admin') row.append(action('Понизить до пользователя', async () => {
+          if (!confirm(`Снять права младшего администратора у ${user.display_name}?`)) return;
+          await api(`/api/admin/users/${user.id}/role`, 'PUT', {role:'user'}); await users();
+        }));
+        row.append(action('Назначить администратором', async () => {
+          if (!confirm(`Выдать ${user.display_name} полные права администратора? Другие администраторы защищены от удаления и понижения.`)) return;
+          await api(`/api/admin/users/${user.id}/role`, 'PUT', {role:'admin'}); await users();
         }));
         row.append(action(user.disabled ? 'Разблокировать' : 'Заблокировать', async () => {
           await api(`/api/admin/users/${user.id}`, 'PATCH', {disabled:!user.disabled}); await users();
         }));
-        row.append(action('Удалить аккаунт полностью', async () => {
-          if (!confirm(`Безвозвратно удалить аккаунт ${user.display_name}, его библиотеку и сессии?`)) return;
-          await api(`/api/admin/users/${user.id}`, 'DELETE'); $('detail').hidden = true; await users();
-        }, true));
+        row.append(action('Удалить аккаунт полностью', () => removeAccount(user), true));
       }
+      else row.append(text('small', 'Администратор: удаление и понижение запрещены.'));
     }
     $('users').append(row);
   }
+}
+async function removeAccount(user) {
+  if (user.role === 'admin') throw new Error('Администратора нельзя удалить');
+  if (!confirm(`Безвозвратно удалить аккаунт ${user.display_name}, его библиотеку и сессии?`)) return;
+  await api(`/api/admin/users/${user.id}`, 'DELETE');
+  $('detail').hidden = true;
+  $('detail').replaceChildren();
+  $('results').replaceChildren();
+  await users();
 }
 async function detail(id) {
   const user = await api(`/api/admin/users/${id}`);
@@ -77,6 +88,15 @@ async function detail(id) {
     await api(`/api/admin/users/${id}/password`, 'PUT', {password:password.value}); password.value = '';
   }, true));
   section.append(reset, action('Треки пользователя', async () => tracks(id, 0)));
+  if (user.role !== 'admin') {
+    if (user.role === 'junior_admin') section.append(action('Понизить до пользователя', async () => {
+      if (!confirm(`Снять права младшего администратора у ${user.display_name}?`)) return;
+      await api(`/api/admin/users/${id}/role`, 'PUT', {role:'user'});
+      await detail(id); await users();
+    }));
+    section.append(action('Удалить аккаунт полностью', () => removeAccount(user), true));
+  }
+  else section.append(text('small', 'Администратор: удаление и понижение запрещены.'));
   section.scrollIntoView({behavior:'smooth'});
 }
 async function tracks(id, page) {

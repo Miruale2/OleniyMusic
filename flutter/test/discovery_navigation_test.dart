@@ -94,6 +94,7 @@ void main() {
       artistTop: top,
       metadata: metadata,
       catalog: catalog,
+      requireAccount: false,
     );
     try {
       tester.view.physicalSize = const Size(1000, 1400);
@@ -146,6 +147,7 @@ void main() {
         artistTop: top,
         metadata: metadata,
         catalog: catalog,
+        requireAccount: false,
       );
       try {
         await tester.pumpWidget(

@@ -83,8 +83,8 @@ void main() {
         'https://music.example',
       );
       expect(
-        ApiClient.normalizeBase('http://music.example/'),
-        'http://music.example',
+        ApiClient.normalizeBase('http://192.168.1.20/'),
+        'http://192.168.1.20',
       );
       expect(
         ApiClient.normalizeBase('http://127.0.0.1:8080/'),
@@ -136,6 +136,7 @@ void main() {
             expect(jsonDecode(request.body), {
               'email': 'new@example.com',
               'password': ' password ',
+              'persistent': true,
               if (register) 'display_name': 'Новый',
             });
             return _json({

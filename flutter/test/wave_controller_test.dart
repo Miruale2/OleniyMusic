@@ -42,7 +42,12 @@ class DeferredRecommendations extends Recommendations {
 }
 
 class FixtureController extends MusicController {
-  FixtureController(super.store, super.playback, {super.recommendations});
+  FixtureController(
+    super.store,
+    super.playback, {
+    super.recommendations,
+    super.requireAccount = false,
+  });
   int attempts = 0;
   @override
   Future<bool> play(
@@ -135,6 +140,7 @@ void main() {
       final c = MusicController(
         LibraryStore(Directory('/unused')),
         FakePlayback(),
+        requireAccount: false,
       );
       const retained = Track(
         id: 'server:account-a:song',

@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// One scrypt operation at a time bounds unauthenticated memory consumption.
+// One password-KDF operation at a time bounds unauthenticated RAM/CPU.
 var passwordSlot = make(chan struct{}, 1)
 
 type authWindow struct {

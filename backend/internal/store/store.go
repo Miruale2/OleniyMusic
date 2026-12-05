@@ -55,7 +55,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if _, err = tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)"); err != nil {
 		return err
 	}
-	for index, migration := range []string{migrations.Baseline, migrations.AccountsRecommendations} {
+	for index, migration := range []string{migrations.Baseline, migrations.AccountsRecommendations, migrations.PersistentSessions} {
 		version := index + 1
 		var applied bool
 		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=$1)", version).Scan(&applied); err != nil {

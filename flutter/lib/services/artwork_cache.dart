@@ -38,6 +38,7 @@ class ArtworkCache {
   final MusicMetadata _metadata;
   final bool _ownsMetadata;
   final bool _hasSharedMetadata;
+  final bool Function()? allowNetwork;
   final _lookupFlights = <String, Future<_ArtworkLookup>>{};
   final _lookups = <String, _ArtworkLookup>{};
   final _queue = Queue<_ImageJob>();
@@ -52,6 +53,7 @@ class ArtworkCache {
     http.Client? client,
     Future<Track?> Function(Track)? enrich,
     MusicMetadata? metadata,
+    this.allowNetwork,
   }) : _directory = Directory(p.normalize(directory.absolute.path)),
        _networkDirectory = Directory(
          p.join(p.normalize(directory.absolute.path), 'artwork-cache'),
@@ -156,7 +158,8 @@ class ArtworkCache {
       refresh: job.refresh,
     );
     if (inline != null) return inline;
-    if (job.highQuality &&
+    if ((allowNetwork?.call() ?? true) &&
+        job.highQuality &&
         job.track.kind != 'album' &&
         job.track.kind != 'demo') {
       final hq = await _highQuality(job);
@@ -185,6 +188,7 @@ class ArtworkCache {
         // Treat corrupt metadata exactly like a missing alias.
       }
     }
+    if (!(allowNetwork?.call() ?? true)) return null;
     _checkOpen();
     if (original != null) {
       final path = await _image(original, job);

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -18,10 +19,14 @@ class ApiException implements Exception {
 }
 
 class ApiClient {
+  static const defaultBase = 'https://music.oleny.fun';
   final http.Client _client;
   final bool _ownsClient;
   final Duration timeout;
   Session? session;
+  Future<void> Function(Session)? persistSession;
+  Future<Session>? _refreshing;
+  Session? _refreshOwner;
 
   ApiClient({
     http.Client? client,
@@ -45,6 +50,9 @@ class ApiClient {
           (uri.hasPort && (uri.port < 1 || uri.port > 65535))) {
         throw const FormatException();
       }
+      if (uri.scheme == 'http' && !_localHost(uri.host)) {
+        throw const ApiException('Для удалённого сервера обязателен HTTPS');
+      }
       return Uri(
         scheme: uri.scheme,
         host: uri.host.toLowerCase(),
@@ -55,6 +63,19 @@ class ApiClient {
         'Введите адрес сервера http:// или https:// без пути, параметров и логина',
       );
     }
+  }
+
+  static bool _localHost(String host) {
+    if (host == 'localhost' || host == '::1') return true;
+    final parts = host.split('.').map(int.tryParse).toList();
+    if (parts.length != 4 || parts.any((p) => p == null || p < 0 || p > 255)) {
+      return false;
+    }
+    final a = parts[0]!, b = parts[1]!;
+    return a == 127 ||
+        a == 10 ||
+        (a == 192 && b == 168) ||
+        (a == 172 && b >= 16 && b <= 31);
   }
 
   Future<Session> authenticate(
@@ -71,6 +92,7 @@ class ApiClient {
       body: {
         'email': email.trim(),
         'password': password,
+        'persistent': true,
         if (name != null) 'display_name': name.trim(),
       },
     );
@@ -81,6 +103,10 @@ class ApiClient {
       displayName: _string(user, 'display_name'),
       userId: _string(user, 'id'),
       token: _string(result, 'token'),
+      refreshToken: result['refresh_token'] as String? ?? '',
+      expiresAt:
+          DateTime.now().millisecondsSinceEpoch +
+          ((result['expires_in'] as num?)?.toInt() ?? 604800) * 1000,
       role: user['role'] as String? ?? 'user',
       recommendationsConsent:
           (user['settings'] as Map?)?['recommendations_consent'] == true,
@@ -92,6 +118,29 @@ class ApiClient {
   Future<List<Track>> tracks() {
     final current = _requireSession();
     return _trackPages('/api/catalog/tracks', current);
+  }
+
+  Future<Session> refreshSession() async {
+    final current = _requireSession();
+    final user = await _authenticated('/api/auth/me', current);
+    if (_string(user, 'id') != current.userId) {
+      throw const ApiException('Сервер вернул другой аккаунт');
+    }
+    _checkSession(current);
+    final refreshed = Session(
+      base: current.base,
+      email: _string(user, 'email'),
+      displayName: _string(user, 'display_name'),
+      userId: current.userId,
+      token: session!.token,
+      refreshToken: session!.refreshToken,
+      expiresAt: session!.expiresAt,
+      role: user['role'] as String? ?? 'user',
+      recommendationsConsent:
+          (user['settings'] as Map?)?['recommendations_consent'] == true,
+    );
+    session = refreshed;
+    return refreshed;
   }
 
   Future<void> setRecommendationsConsent(bool enabled) async {
@@ -108,7 +157,9 @@ class ApiClient {
       email: _string(user, 'email'),
       displayName: _string(user, 'display_name'),
       userId: current.userId,
-      token: current.token,
+      token: session!.token,
+      refreshToken: session!.refreshToken,
+      expiresAt: session!.expiresAt,
       role: user['role'] as String? ?? 'user',
       recommendationsConsent:
           (user['settings'] as Map?)?['recommendations_consent'] == true,
@@ -232,10 +283,25 @@ class ApiClient {
   Future<void> logout() async {
     final current = session;
     if (current == null) return;
-    try {
-      await _authenticated('/api/auth/logout', current, method: 'POST');
-    } finally {
-      if (identical(session, current)) session = null;
+    session = null;
+    await revokeSession(current);
+  }
+
+  Future<void> revokeSession(Session current) async {
+    if (current.refreshToken.isNotEmpty) {
+      await _send(
+        current.base,
+        '/api/auth/revoke',
+        method: 'POST',
+        body: {'refresh_token': current.refreshToken},
+      ).timeout(const Duration(seconds: 5));
+    } else {
+      await _send(
+        current.base,
+        '/api/auth/logout',
+        method: 'POST',
+        authorization: current,
+      ).timeout(const Duration(seconds: 5));
     }
   }
 
@@ -285,9 +351,69 @@ class ApiClient {
   }
 
   void _checkSession(Session current) {
-    if (!identical(session, current)) {
+    if (!_sameSession(current)) {
       throw const ApiException('Аккаунт изменился. Повторите запрос');
     }
+  }
+
+  bool _sameSession(Session current) =>
+      identical(session, current) ||
+      (session != null &&
+          current.refreshToken.isNotEmpty &&
+          session!.refreshToken == current.refreshToken &&
+          session!.scope == current.scope);
+
+  Future<Session> _renew(Session current) {
+    _checkSession(current);
+    if (_refreshing != null &&
+        _refreshOwner?.refreshToken == current.refreshToken) {
+      return _refreshing!;
+    }
+    late final Future<Session> operation;
+    operation = (() async {
+      try {
+        final result = await _send(
+          current.base,
+          '/api/auth/refresh',
+          method: 'POST',
+          body: {'refresh_token': current.refreshToken},
+        );
+        _checkSession(current);
+        final user = _object(result['user']);
+        if (_string(user, 'id') != current.userId) {
+          throw const ApiException('Сервер вернул другой аккаунт');
+        }
+        final value = Session(
+          base: current.base,
+          email: _string(user, 'email'),
+          displayName: _string(user, 'display_name'),
+          userId: current.userId,
+          token: _string(result, 'token'),
+          refreshToken: current.refreshToken,
+          expiresAt:
+              DateTime.now().millisecondsSinceEpoch +
+              ((result['expires_in'] as num?)?.toInt() ?? 86400) * 1000,
+          role: user['role'] as String? ?? 'user',
+          recommendationsConsent:
+              (user['settings'] as Map?)?['recommendations_consent'] == true,
+        );
+        session = value;
+        await persistSession?.call(value);
+        _checkSession(value);
+        return value;
+      } on ApiException catch (error) {
+        if (error.statusCode == 401 && _sameSession(current)) session = null;
+        rethrow;
+      } finally {
+        if (identical(_refreshing, operation)) {
+          _refreshing = null;
+          _refreshOwner = null;
+        }
+      }
+    })();
+    _refreshOwner = current;
+    _refreshing = operation;
+    return operation;
   }
 
   Future<Map<String, dynamic>> _authenticated(
@@ -298,17 +424,42 @@ class ApiClient {
   }) async {
     _checkSession(current);
     try {
+      var authorization = session!;
+      if (authorization.refreshToken.isNotEmpty &&
+          authorization.expiresAt > 0 &&
+          authorization.expiresAt <= DateTime.now().millisecondsSinceEpoch) {
+        authorization = await _renew(authorization);
+      }
       final result = await _send(
         current.base,
         path,
         method: method,
         body: body,
-        authorization: current,
+        authorization: authorization,
       );
       _checkSession(current);
       return result;
     } on ApiException catch (error) {
-      if (error.statusCode == 401 && identical(session, current)) {
+      if (error.statusCode == 401 && _sameSession(current)) {
+        if (current.refreshToken.isNotEmpty) {
+          final renewed = await _renew(current);
+          try {
+            final result = await _send(
+              renewed.base,
+              path,
+              method: method,
+              body: body,
+              authorization: renewed,
+            );
+            _checkSession(renewed);
+            return result;
+          } on ApiException catch (retryError) {
+            if (retryError.statusCode == 401 && _sameSession(renewed)) {
+              session = null;
+            }
+            rethrow;
+          }
+        }
         session = null;
       }
       rethrow;
@@ -420,7 +571,24 @@ class ApiClient {
       // One deadline covers both receiving headers and consuming the body.
       response = await (() async {
         final streamed = await _client.send(request);
-        return http.Response.fromStream(streamed);
+        const maxBytes = 4 * 1024 * 1024;
+        if ((streamed.contentLength ?? 0) > maxBytes) {
+          throw const ApiException('Ответ сервера слишком большой');
+        }
+        final bytes = BytesBuilder(copy: false);
+        await for (final chunk in streamed.stream) {
+          if (bytes.length + chunk.length > maxBytes) {
+            throw const ApiException('Ответ сервера слишком большой');
+          }
+          bytes.add(chunk);
+        }
+        return http.Response.bytes(
+          bytes.takeBytes(),
+          streamed.statusCode,
+          headers: streamed.headers,
+          request: request,
+          reasonPhrase: streamed.reasonPhrase,
+        );
       })().timeout(timeout);
     } on TimeoutException {
       throw const ApiException('Сервер не ответил вовремя. Повторите запрос');

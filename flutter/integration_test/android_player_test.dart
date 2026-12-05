@@ -44,6 +44,7 @@ void main() {
         LibraryStore(directory),
         await Playback.create(),
         recommendations: FixtureWave(),
+        requireAccount: false,
       );
       try {
         await controller.load();

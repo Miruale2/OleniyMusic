@@ -1,0 +1,163 @@
+name: Windows and Linux releases
+
+on:
+  push:
+    branches: [feat/server-roles-recommendations]
+    tags: ['android-v*']
+    paths:
+      - 'flutter/**'
+      - 'scripts/desktop-release.py'
+      - 'scripts/apple-release.py'
+      - 'scripts/wait-android-release.py'
+      - 'scripts/tests/test_desktop_release.py'
+      - '.github/workflows/desktop-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-releases
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+          - os: ubuntu-22.04
+            platform: linux-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Verify source revision
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Linux dependencies
+        if: matrix.platform == 'linux-x64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
+            libsecret-1-dev libmpv-dev libstdc++-12-dev xvfb dbus-x11 gnome-keyring pulseaudio
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - name: Validate release helpers and Flutter
+        run: |
+          python -m unittest discover -s scripts/tests -v
+          cd flutter
+          flutter pub get
+          flutter analyze --no-fatal-infos
+      - name: Build Windows release
+        if: matrix.platform == 'windows-x64'
+        working-directory: flutter
+        run: flutter build windows --release
+      - name: Bundle Windows runtime and install Inno Setup
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$crt) { throw 'VC++ runtime directory not found' }
+          Copy-Item "$($crt.FullName)\*.dll" flutter/build/windows/x64/runner/Release/
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup --yes --no-progress; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          if (!(Test-Path $iscc)) { throw 'Inno Setup compiler not found' }
+          "ISCC_PATH=$iscc" >> $env:GITHUB_ENV
+      - name: Smoke-test Windows executable
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        run: |
+          $root = (Resolve-Path flutter/build/windows/x64/runner/Release).Path
+          $process = Start-Process "$root\oleniy_music.exe" -WorkingDirectory $root -PassThru
+          try {
+            Start-Sleep -Seconds 12
+            if ($process.HasExited) { throw "App exited unexpectedly: $($process.ExitCode)" }
+          } finally { if (!$process.HasExited) { Stop-Process -Id $process.Id -Force } }
+      - name: Build Linux release
+        if: matrix.platform == 'linux-x64'
+        working-directory: flutter
+        run: flutter build linux --release
+      - name: Smoke-test Linux executable and audio
+        if: matrix.platform == 'linux-x64'
+        working-directory: flutter
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=ci_audio
+          pactl set-default-sink ci_audio
+          xvfb-run -a dbus-run-session -- flutter test integration_test/native_playback_test.dart -d linux
+      - name: Package Windows ZIP and Setup.exe
+        if: matrix.platform == 'windows-x64'
+        run: python scripts/desktop-release.py package --platform windows-x64 --bundle flutter/build/windows/x64/runner/Release --output desktop-release --iscc "$ISCC_PATH"
+      - name: Package Linux archive
+        if: matrix.platform == 'linux-x64'
+        run: python scripts/desktop-release.py package --platform linux-x64 --bundle flutter/build/linux/x64/release/bundle --output desktop-release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: desktop-release/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: build
+    # A working Windows build must not wait for a failed Linux build or vice versa.
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Verify source revision
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Count completed desktop artifacts
+        id: artifacts
+        run: |
+          count=$(gh api "repos/$GH_REPO/actions/runs/${{ github.run_id }}/artifacts" \
+            --jq '[.artifacts[] | select(.name | startswith("desktop-"))] | length')
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        if: steps.artifacts.outputs.count != '0'
+        with:
+          pattern: desktop-*
+          path: desktop-release
+          merge-multiple: true
+      - name: Append immutable desktop files to the current release
+        if: steps.artifacts.outputs.count != '0'
+        run: |
+          python3 scripts/wait-android-release.py
+          for platform in windows-x64 linux-x64; do
+            if compgen -G "desktop-release/*-$platform.json" > /dev/null; then
+              python3 scripts/desktop-release.py publish --platform "$platform" --output desktop-release
+            fi
+          done

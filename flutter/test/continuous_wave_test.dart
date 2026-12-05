@@ -88,6 +88,7 @@ void main() {
       LibraryStore(directory),
       playback,
       recommendations: recommendations,
+      requireAccount: false,
     );
   });
   tearDown(() async {

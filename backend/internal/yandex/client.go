@@ -9,10 +9,12 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"github.com/Miruale2/OleniyMusic/backend/internal/media"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -96,9 +98,16 @@ type Client struct {
 }
 
 func New() *Client {
-	return &Client{HTTP: &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = publicDial
+	transport.MaxConnsPerHost = 2
+	return &Client{HTTP: &http.Client{Transport: transport, Timeout: 45 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 || req.URL.Scheme != "https" {
 			return errors.New("unsupported redirect")
+		}
+		if len(via) > 0 && via[0].Header.Get("Authorization") != "" && req.URL.Host != via[0].URL.Host {
+			return errors.New("authenticated redirect blocked")
 		}
 		return nil
 	}}, APIBase: "https://api.music.yandex.net", OAuthBase: "https://oauth.yandex.ru"}
@@ -299,9 +308,23 @@ func (c *Client) Download(ctx context.Context, token string, t Track, target str
 	defer f.Close()
 	buffer := make([]byte, 256*1024)
 	last := time.Now()
+	var downloaded int64
 	for {
 		n, e := reader.Read(buffer)
 		if n > 0 {
+			downloaded += int64(n)
+			if downloaded > 512<<20 {
+				return errors.New("MP3 exceeds size limit")
+			}
+			if downloaded-int64(n) == 0 || downloaded%(4<<20) < int64(n) {
+				free, e := media.FreeSpace(filepath.Dir(target))
+				if e != nil {
+					return e
+				}
+				if free < 2<<30 {
+					return errors.New("insufficient media space")
+				}
+			}
 			if _, err = f.Write(buffer[:n]); err != nil {
 				return err
 			}

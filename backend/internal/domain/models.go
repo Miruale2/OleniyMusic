@@ -25,6 +25,7 @@ type User struct {
 	Role         string          `json:"role"`
 	Disabled     bool            `json:"disabled"`
 	Settings     json.RawMessage `json:"settings,omitempty"`
+	SessionKey   string          `json:"-"`
 }
 
 type Track struct {

@@ -59,6 +59,18 @@ func (s *Server) moderationTx(r *http.Request, actor domain.User) (*sql.Tx, doma
 	if err == nil && (!moderator(actor) || actor.Disabled) {
 		err = problem(403, "Недостаточно прав")
 	}
+	if err == nil {
+		parts := strings.SplitN(r.Header.Get("Authorization"), " ", 2)
+		if len(parts) != 2 {
+			err = problem(401, "Войдите в аккаунт")
+		} else {
+			var valid int
+			err = tx.QueryRowContext(r.Context(), "SELECT 1 FROM auth_sessions WHERE user_id=$1 AND digest=$2 AND expires_at>CURRENT_TIMESTAMP FOR KEY SHARE", actor.ID, security.Digest(parts[1])).Scan(&valid)
+			if errors.Is(err, sql.ErrNoRows) {
+				err = problem(401, "Сеанс отозван")
+			}
+		}
+	}
 	if err != nil {
 		tx.Rollback()
 		return nil, actor, err
@@ -96,8 +108,8 @@ func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request, u domain.Use
 		return problem(422, "Слишком длинный запрос")
 	}
 	rows, err := s.Store.DB.QueryContext(r.Context(), `SELECT id,email,display_name,role,disabled,settings FROM users
- WHERE $1='' OR POSITION(LOWER($1) IN LOWER(display_name))>0 OR id=$1
- ORDER BY created_at,id LIMIT $2 OFFSET $3`, q, limit, offset)
+ WHERE ($4 OR role<>'admin') AND ($1='' OR POSITION(LOWER($1) IN LOWER(display_name))>0 OR id=$1)
+ ORDER BY created_at,id LIMIT $2 OFFSET $3`, q, limit, offset, u.Role == "admin")
 	if err != nil {
 		return err
 	}

@@ -8,3 +8,6 @@ var Baseline string
 
 //go:embed 002_accounts_recommendations.sql
 var AccountsRecommendations string
+
+//go:embed 003_persistent_sessions.sql
+var PersistentSessions string
