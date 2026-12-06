@@ -888,3 +888,94 @@ applicable, and focused source-failure regression independently verifies guard.
 - Next: dispatch both fixed workflows against android-v1.4.0 and inspect actual
   uploaded assets. Logs: .tools/security-audit/release-followup/ (ignored).
   Monitoring is a separate authorized change, not installed by this commit.
+
+2026-12-06 · Codex · completed1.4.0 platform repair and isolated monitoring rollout.
+- Apple repair47560542614 and Desktop repair47560544955 completed SUCCESS.
+  Public android-v1.4.0 now23assets: real Windows ZIP/Setup, Linux archive,
+  macOS ZIP/DMG, unsigned device iOSIPA plus manifests/checksums. Compared every
+  platform manifest source93919fa and asset digest; original3Android asset
+  IDs/sizes/digests unchanged. No invented binaries or moved release tags.
+- Added opt-in private Prometheus listener to Go API/worker/importer, random
+  bearer file, independent registry/process/Go metrics, bounded route/method/
+  status labels, queue aggregates sampled30s/1secondtimeout, SQLpool and worker
+  execution counters. Never IDs/emails/query strings/passwords/track titles.
+  httpsnoop preserves Range/Flusher/ResponseController read deadlines.
+- Local Go vet/race with isolatedPostgres passed, including telemetry auth/
+  privacy/stream/deadline/SQL regressions;392Flutterpass/1publicskip;43Python
+  profile/helper tests/actionlint/promtool config+rules tests passed. govulncheck
+  no known findings. Middleware microbench +~.8microseconds (not WAN promise).
+  Disabled metrics preserve prior behavior. New app schema migration not needed.
+- Shared VPS preflight~1011MiBMemAvailable/49Gidisk, no active imports. Backed up
+  only Oleniy DB/config under backups/20261205-monitoring-140. Built static Go
+  locally, imageCOPY only onVPS. Pinned Prometheus3.16/Grafana13.3.2 image digests.
+  Private internal monitoring network, no host ports/docker socket/host mounts.
+  Prom≤128MiB/.05CPU, Grafana≤256MiB/.1CPU, swapoff/lowshares/OOMpriority500,
+  readonly root/capdrop/PID/loglimits;24h/256MBTSDB retention plus head/WAL.
+- Initial private-umask config permissions blocked unprivileged Prometheus;
+  corrected only nonsecret config dirs/files755/644 and added prepare-files.py
+  regression test. Secret parent0700/leaf0444 to support multiple containerUIDs.
+  Random Grafana encryption key persisted separately from bootstrap password.
+  No secrets or resolved Compose config committed/printed. Existing secret bytes
+  preserved across copy-retry; no real user password changes.
+- Grafana full-default startup hit exit137/restart; automatic guard stopped ONLY
+  new monitoring, app remained old and healthy. Restricted unused backendplugins,
+  duplicate Grafana alert engine/expressions, kept Prometheus datasource/panels.
+  Warm startup passed unchanged memory/CPU caps; then rolled only Oleniy app
+  processes to monitoring image and edge to opt-inCaddyfile. No bot/database/
+  daemon/firewall changes, no host service installs or training/load tests.
+- Final live HTTPS verified appready/auth unchanged, public metrics inaccessible,
+  Grafana login/admin and14panel dashboard,3app targets/query through datasource,
+  org-home preference, strict app/admin CSP and separate Grafana nonceCSP.
+  RealChromium sign-in/dashboard rendered without runtimeexceptions; privatePNG.
+  Initial browser selector escaping error fixed only in ignored verification;
+  final browser-check PASS. Caddy restart initialTLS race retried successfully.
+- Final snapshot API17MiB,workers~10/21MiB,Caddy17MiB,DB27MiB,
+  Grafana235MiB,Prom44MiB; hostMemAvailable882440KiB, allhealthy/restarts0/OOMfalse.
+  Bot/database19NovStartedAt/restart0/healthy same. Grafana remains near256MiB;
+  observe rather than silently raising budgets. Alerts evaluated/displayed, NO
+  external notification receiver, no reuse of existing bot. Logs ignored under
+  .tools/security-audit/monitoring/. Credentials owner-note only0600:
+  Downloads/Oleniy-Monitoring-Admin.txt, URLhttps://music.oleny.fun/monitoring/.
+- Monitoring stage finished before updater/playback work per owner's ordering.
+
+2026-12-06 · Codex ·1.4.1 updater and bounded native next-track preparation.
+- Followed owner sequence: monitoring complete/browser verified, then updater,
+  then playback. Version1.4.1+23, same dev.oleniy.music/signer. No1.4.0asset edits.
+- New AppUpdates automatically checks stable latest on foreground/online,6h
+  throttle and manual settings button. No account credentials sent to GitHub.
+  Exact repository URLs/platform manifest/version+build/source/digest/size checks,
+  stream≤512MiB/idle20s/overall15min/SHA256 then atomic rename; corrupt/cancelled
+  partial cleaned, valid package reused. Android unmetered autotransfer only;
+  user confirmation always required. Native canonical private path/package/
+  increasing version/certificate checks, Android26+compatible signatures and
+  nonexported FileProvider. Windows interactive Setup, macOS DMG, Linux archive,
+  iOS release/signing notice. Not silent updates/AppStore/TestFlight integration.
+  Existing1.4.0needs one manual install. Security limits documented UPDATES.md.
+- Fixed duplicate next resolver race: advance revision recorded AFTER _advance
+  starts its synchronous play revision. UI selection now immediate, ownership
+  checked before exposure; library JSON save no longer awaited by audio controls.
+- Background lookahead resolves only one next source; native playing+next list
+  uses mpv gapless/prefetch with~10s/4MiB demux limit and diskcacheoff. Manual next
+  jumps prepared item without newdecoderopen; natural transition adopts metadata
+  once. EncryptedAudio authenticates/warms≤1MiB first blockRAM, EOF/header still
+  checked, clear/replace/close erases warm buffer. Account/wave/play revisions
+  prevent stale source reuse, shuffle/repeat-one clear preparation. Failures
+  don't interrupt current track, background retry≤1/15s. No zero-gap guarantee
+  on unavailable network/formats, no full plaintext library/disk copy/crossfade.
+- Tests:403Flutterpass/2explicit environment skips; analyze0errors/warnings,
+  48Material/style informational diagnostics; Dart format59files. New updater6,
+  prepared nativeengine3, slowdisk/duplicate-resolver2 and encrypted warmcache/
+  tamper regressions passed. Real encrypted two-tone native transition test
+  added to existing macOS/Linux CI; no physical Samsung/iPhone attached locally.
+- ReleaseAPK build succeeded, dev.oleniy.music1.4.1/code23/min26target36, same
+  certificate64e6dd07529381caa08d5ac29034a012f635a1e52b0287964bd064c828fdda33.
+  Signature/ZIP/8mediaicons passed. Downloads/Oleniy-Music-1.4.1.apk + checksum.
+  First local parallel test/build attempt regenerated integration_test registrant
+  during compile and failed; sequential tests then release build succeeded.
+-43Pythonprofile/helper tests, actionlint, Go race/vet with isolatedDB, live392
+  Flutter (before updater) and private3process metrics scrapes, promtool rules,
+  govulncheck0findings recorded. Source changes prepared for authorized push and
+ 1.4.1releaseCI; publication/nativeCI results will be checked separately.
+- Runtime Oleniy monitoring already deployed; app DB schema unchanged. Existing
+  bot and DB untouched/StartedAt+restarts preserved. Private Grafana admin note
+  remains outsideGit. All logs/artifacts under ignored .tools/security-audit/.

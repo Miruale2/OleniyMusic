@@ -11,6 +11,7 @@ import (
 	"github.com/Miruale2/OleniyMusic/backend/internal/recommendations"
 	"github.com/Miruale2/OleniyMusic/backend/internal/security"
 	"github.com/Miruale2/OleniyMusic/backend/internal/store"
+	"github.com/Miruale2/OleniyMusic/backend/internal/telemetry"
 	"github.com/Miruale2/OleniyMusic/backend/internal/yandex"
 	"io"
 	"log"
@@ -70,6 +71,11 @@ func Run(ctx context.Context, args []string) error {
 		}
 		return errors.New("could not initialize database schema")
 	}
+	metrics, err := telemetry.Start(ctx, cfg.MetricsAddress, cfg.MetricsTokenFile, mode, db.DB)
+	if err != nil {
+		return err
+	}
+	defer metrics.Close()
 	client := yandex.New()
 	var cipher *security.Fernet
 	if cfg.ImportKey != "" {
@@ -92,14 +98,19 @@ func Run(ctx context.Context, args []string) error {
 				id, bitrate, err = db.ClaimTrack(ctx)
 				if err == nil && id != "" {
 					err = transcode.Process(context.Background(), id, bitrate)
+					metrics.Operation("transcode", err)
 				}
 			} else {
 				id, err = db.ClaimJob(ctx)
 				if err == nil && id != "" {
 					err = importer.Process(context.Background(), id)
+					metrics.Operation("import", err)
 				}
 			}
 			if err != nil {
+				if id == "" {
+					metrics.ClaimError()
+				}
 				log.Print("Worker: database or storage unavailable; retrying.")
 				if !pause(ctx, 5*time.Second) {
 					break
@@ -119,7 +130,7 @@ func Run(ctx context.Context, args []string) error {
 			return fmt.Errorf("recommendation model: %w", err)
 		}
 	}
-	server := http.Server{Addr: cfg.Address, Handler: api.Handler(mode), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
+	server := http.Server{Addr: cfg.Address, Handler: metrics.Wrap(api.Handler(mode)), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	finished := make(chan error, 1)
 	go func() { finished <- server.ListenAndServe() }()
 	select {

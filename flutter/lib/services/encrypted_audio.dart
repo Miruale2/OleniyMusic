@@ -25,6 +25,32 @@ class EncryptedAudio {
   Future<HttpServer>? _serverFuture;
   Future<void>? _closing;
   bool _closed = false;
+  String? _warmIdentity;
+  List<int>? _warmChunk;
+
+  /// One authenticated first block (<=1MiB), only RAM, never whole plaintext.
+  Future<void> prefetch(Track track) async {
+    if (!isEncrypted(track) || _closed) return;
+    final opened = await _open(_entry(track));
+    try {
+      if (opened.size == 0) return;
+      final chunk = await _chunk(opened, 0);
+      if (!_closed) {
+        clearPrefetch();
+        _warmIdentity = base64.encode(opened.header);
+        _warmChunk = chunk;
+      }
+    } finally {
+      await opened.file.close();
+    }
+  }
+
+  void clearPrefetch() {
+    final chunk = _warmChunk;
+    if (chunk != null) chunk.fillRange(0, chunk.length, 0);
+    _warmChunk = null;
+    _warmIdentity = null;
+  }
 
   // V1 (big endian): magic[8], version:u32, chunkSize:u32, size:u64,
   // count:u64, zero-padded MIME[32], random file identity[32], SHA256(id)[32].
@@ -320,6 +346,12 @@ class EncryptedAudio {
   }
 
   Future<List<int>> _chunk(_OpenedAudio audio, int index) async {
+    if (index == 0 &&
+        _warmChunk != null &&
+        _warmIdentity == base64.encode(audio.header)) {
+      // Copy: clearing/replacing the next-track cache must not mutate a response.
+      return List<int>.of(_warmChunk!);
+    }
     await audio.file.setPosition(
       _headerSize + index * (_chunkSize + _overhead),
     );
@@ -442,6 +474,7 @@ class EncryptedAudio {
 
   Future<void> _close() async {
     _closed = true;
+    clearPrefetch();
     final pending = _serverFuture;
     if (pending != null) {
       HttpServer? server;

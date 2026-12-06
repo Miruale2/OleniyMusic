@@ -3,13 +3,37 @@ import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
-import 'package:media_kit/media_kit.dart' show Player, Media;
+import 'package:media_kit/media_kit.dart'
+    show Player, Media, NativePlayer, PlayerConfiguration;
 
 import '../models.dart';
 
 /// Keeps the same player alive while mobile UI is in the background.
 class Playback extends BaseAudioHandler with SeekHandler {
-  Playback() {
+  Playback({Player? engine})
+    : player =
+          engine ??
+          Player(
+            configuration: const PlayerConfiguration(
+              bufferSize: 4 * 1024 * 1024,
+            ),
+          ) {
+    _subscriptions.add(
+      player.stream.playlist.listen((value) {
+        final prepared = _prepared;
+        if (!_closed &&
+            prepared != null &&
+            value.index == 1 &&
+            value.medias.length > 1 &&
+            value.medias[1].uri == prepared.source) {
+          final callback = onPreparedTransition;
+          if (callback != null && !_announcedPrepared) {
+            _announcedPrepared = true;
+            unawaited(_consume(() => callback(prepared.track)));
+          }
+        }
+      }, onError: _report),
+    );
     _subscriptions.add(
       player.stream.playing.listen((_) => _publish(), onError: _report),
     );
@@ -35,7 +59,68 @@ class Playback extends BaseAudioHandler with SeekHandler {
     );
   }
 
-  final Player player = Player();
+  final Player player;
+  Future<void> Function(Track)? onPreparedTransition;
+  _PreparedMedia? _prepared;
+  bool _announcedPrepared = false;
+  bool _configuredBuffer = false;
+
+  Future<void> _configureBuffer() async {
+    if (_configuredBuffer) return;
+    _configuredBuffer = true;
+    final native = player.platform;
+    if (native is NativePlayer) {
+      for (final entry in const {
+        'cache-on-disk': 'no',
+        'cache-secs': '10',
+        'demuxer-readahead-secs': '10',
+        'prefetch-playlist': 'yes',
+        'gapless-audio': 'yes',
+        'keep-open': 'no',
+      }.entries) {
+        try {
+          await native.setProperty(entry.key, entry.value);
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<void> prepareNext(
+    Track track,
+    String source, {
+    Map<String, String> headers = const {},
+  }) {
+    final generation = _generation;
+    return _serialize(() async {
+      if (!_current(generation) || _track == null) return;
+      if (_prepared?.track.id == track.id && _prepared?.source == source)
+        return;
+      _prepared = null;
+      // Keep exactly the playing item plus one lookahead, no unbounded playlist.
+      final index = player.state.playlist.index;
+      for (var i = player.state.playlist.medias.length - 1; i >= 0; i--) {
+        if (i != index) await player.remove(i);
+      }
+      if (!_current(generation)) return;
+      final media = Media(source, httpHeaders: Map.of(headers));
+      _prepared = _PreparedMedia(track, media.uri);
+      _announcedPrepared = false;
+      await player.add(media);
+    });
+  }
+
+  Future<void> clearPrepared() {
+    _prepared = null;
+    _announcedPrepared = false;
+    return _serialize(() async {
+      if (_closed) return;
+      final index = player.state.playlist.index;
+      for (var i = player.state.playlist.medias.length - 1; i >= 0; i--) {
+        if (i != index) await player.remove(i);
+      }
+    });
+  }
+
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   void Function(Object)? onError;
   Future<void> _pending = Future<void>.value();
@@ -132,10 +217,22 @@ class Playback extends BaseAudioHandler with SeekHandler {
           return;
         }
         if (!active) throw StateError('Аудиовыход занят другим приложением');
+        await _configureBuffer();
+        final prepared = _prepared;
+        final usePrepared =
+            prepared?.track.id == track.id &&
+            prepared?.source == media.uri &&
+            player.state.playlist.medias.length > 1;
         _track = track;
         _artworkPath = null;
         mediaItem.add(_item(track, Duration(milliseconds: track.durationMs)));
-        await player.open(media);
+        _prepared = null;
+        if (usePrepared) {
+          if (player.state.playlist.index != 1) await player.jump(1);
+          if (!player.state.playing) await player.play();
+        } else {
+          await player.open(media);
+        }
         if (!_current(generation)) {
           await _reset();
           return;
@@ -293,6 +390,10 @@ class Playback extends BaseAudioHandler with SeekHandler {
   }
 
   Future<void> _reset() => _cleanup([
+    () async {
+      _prepared = null;
+      _announcedPrepared = false;
+    },
     player.stop,
     () async {
       _track = null;
@@ -328,6 +429,7 @@ class Playback extends BaseAudioHandler with SeekHandler {
     onCompleted = null;
     onStop = null;
     onPrevious = null;
+    onPreparedTransition = null;
     return _closing = _serialize(() async {
       try {
         await _cleanup([
@@ -345,4 +447,10 @@ class Playback extends BaseAudioHandler with SeekHandler {
       }
     });
   }
+}
+
+class _PreparedMedia {
+  const _PreparedMedia(this.track, this.source);
+  final Track track;
+  final String source;
 }

@@ -1,9 +1,9 @@
 name: Go backend
 on:
   push:
-    paths: ['backend/**', 'compose.yaml', 'k8s/**', 'gateway/**', 'scripts/**', 'android/app/src/main/AndroidManifest.xml', '.github/workflows/backend.yml']
+    paths: ['backend/**', 'compose.yaml', 'k8s/**', 'gateway/**', 'scripts/**', 'deploy/production/compose.monitoring.yaml', 'deploy/production/monitoring/**', 'android/app/src/main/AndroidManifest.xml', '.github/workflows/backend.yml']
   pull_request:
-    paths: ['backend/**', 'compose.yaml', 'k8s/**', 'gateway/**', 'scripts/**', 'android/app/src/main/AndroidManifest.xml', '.github/workflows/backend.yml']
+    paths: ['backend/**', 'compose.yaml', 'k8s/**', 'gateway/**', 'scripts/**', 'deploy/production/compose.monitoring.yaml', 'deploy/production/monitoring/**', 'android/app/src/main/AndroidManifest.xml', '.github/workflows/backend.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -54,6 +54,29 @@ jobs:
       - run: python3 -m pip install PyYAML==6.0.4
       - run: python3 scripts/tests/test_manifests.py && python3 scripts/tests/test_configure.py
         working-directory: .
+      - run: python3 -m unittest discover -s scripts/tests -v
+        working-directory: .
+      - name: Validate monitoring configuration and alert rules
+        working-directory: .
+        run: |
+          set -euo pipefail
+          token="$RUNNER_TEMP/ci-metrics-token"
+          trap 'rm -f "$token"' EXIT
+          printf '%s' ci-test-token-not-used-in-production-12345 > "$token"
+          chmod 444 "$token"
+          image=prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+          for action in config rules; do
+            if [[ "$action" == config ]]; then
+              set -- check config prometheus.yml
+            else
+              set -- test rules rules-test.yml
+            fi
+            docker run --rm --network none --read-only --memory=128m \
+              --tmpfs /tmp:rw,noexec,nosuid,size=16m --workdir /etc/prometheus \
+              -v "$PWD/deploy/production/monitoring/prometheus:/etc/prometheus:ro" \
+              -v "$token:/run/secrets/metrics_token:ro" \
+              --entrypoint /bin/promtool "$image" "$@"
+          done
       - run: go vet ./...
       - run: go test -race ./...
       - run: go build ./cmd/oleniy

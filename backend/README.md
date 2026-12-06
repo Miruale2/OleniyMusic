@@ -1,5 +1,12 @@
 # Go backend · PostgreSQL
 
+Production opt-in мониторинг: `METRICS_ADDR=:9108`,
+`METRICS_TOKEN_FILE=/run/secrets/metrics_token`. Порт не публиковать, отдельный
+bearer-file обязателен. Без переменной listener не создаётся.
+Собираются только агрегаты собственных процессов/SQLpool/очереди, без user/track
+IDs и URL/query. Профиль/лимиты/rollback:
+`../deploy/production/monitoring/README.md`.
+
 Сервер совместим с существующими Flutter- и Android-клиентами: маршруты `/api/auth`,
 `/api/catalog`, `/api/upload`, `/api/stream`, поля JSON, Opus и Range-запросы сохранены.
 Старые клиенты сохраняют совместимость. Прежние scrypt-пароли проверяются и

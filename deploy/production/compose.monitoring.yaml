@@ -1,0 +1,134 @@
+# Opt-in, ONLY for project oleniy. Never mount the host or Docker socket.
+services:
+  api:
+    environment: &metrics_env
+      METRICS_ADDR: :9108
+      METRICS_TOKEN_FILE: /run/secrets/metrics_token
+    secrets: [metrics_token]
+    networks: [music, ingress, monitoring]
+  worker:
+    environment: *metrics_env
+    secrets: [metrics_token]
+    networks: [music, monitoring]
+  importer:
+    environment: *metrics_env
+    secrets: [metrics_token]
+    networks: [music, ingress, monitoring]
+  edge:
+    volumes:
+      - ./monitoring/Caddyfile:/etc/caddy/Caddyfile:ro
+    networks: [music, ingress, monitoring]
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v3.16.0}
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=8m"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=24h
+      - --storage.tsdb.retention.size=256MB
+      - --storage.tsdb.wal-segment-size=16MB
+      - --query.max-concurrency=2
+      - --query.max-samples=100000
+      - --web.max-connections=16
+    environment:
+      GOMEMLIMIT: 96MiB
+      GOMAXPROCS: "1"
+    volumes:
+      - prometheus-data:/prometheus
+      - ./monitoring/prometheus:/etc/prometheus:ro
+    secrets: [metrics_token]
+    networks: [monitoring]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.05
+    cpu_shares: 128
+    pids_limit: 64
+    oom_score_adj: 500
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:9090/-/ready > /dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+    logging:
+      driver: json-file
+      options: {max-size: "2m", max-file: "2"}
+  grafana:
+    image: ${GRAFANA_IMAGE:-grafana/grafana:13.3.2}
+    user: "472:472"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    environment:
+      GOMEMLIMIT: 192MiB
+      GOMAXPROCS: "1"
+      GF_SERVER_ROOT_URL: ${MONITORING_ROOT_URL:-https://music.oleny.fun/monitoring/}
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_SECURITY_ADMIN_USER: monitor-admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_SECURITY_SECRET_KEY__FILE: /run/secrets/grafana_secret_key
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_SECURITY_COOKIE_SAMESITE: strict
+      GF_SECURITY_ALLOW_EMBEDDING: "false"
+      GF_SECURITY_CONTENT_SECURITY_POLICY: "true"
+      GF_SECURITY_DISABLE_BRUTE_FORCE_LOGIN_PROTECTION: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_AUTH_BASIC_ENABLED: "true"
+      GF_AUTH_DISABLE_SIGNOUT_MENU: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_ALLOW_ORG_CREATE: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_PLUGINS_PREINSTALL: ""
+      GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED: "true"
+      # Single-datasource profile: do not spawn unused backend plugins.
+      GF_PLUGINS_DISABLE_PLUGINS: cloudwatch,elasticsearch,grafana-postgresql-datasource,mysql,mssql,opentsdb,influxdb,loki,tempo,jaeger,zipkin,grafana-pyroscope-datasource,grafana-testdata-datasource
+      # Prometheus evaluates the rules; no second alert engine on this VPS.
+      GF_UNIFIED_ALERTING_ENABLED: "false"
+      GF_EXPRESSIONS_ENABLED: "false"
+      GF_SECURITY_X_XSS_PROTECTION: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_METRICS_ENABLED: "false"
+      GF_LOG_LEVEL: warn
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    secrets: [grafana_admin_password, grafana_secret_key]
+    networks: [monitoring]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.10
+    cpu_shares: 128
+    pids_limit: 128
+    oom_score_adj: 500
+    restart: unless-stopped
+    depends_on:
+      prometheus: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3000/monitoring/api/health | grep -q '\"database\".*\"ok\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 60
+    logging:
+      driver: json-file
+      options: {max-size: "2m", max-file: "2"}
+volumes:
+  prometheus-data:
+  grafana-data:
+networks:
+  monitoring: {internal: true}
+secrets:
+  metrics_token:
+    file: ./monitoring/secrets/metrics-token
+  grafana_admin_password:
+    file: ./monitoring/secrets/grafana-admin-password
+  grafana_secret_key:
+    file: ./monitoring/secrets/grafana-secret-key

@@ -1,5 +1,10 @@
 # Изолированный стек Oleniy на общем VPS
 
+Opt-in Prometheus/Grafana развёрнут: `monitoring/README.md`. При обслуживании
+рабочего мониторинга добавлять `--env-file monitoring/monitoring.env` и
+`-f compose.monitoring.yaml` к base/public. Без overlay обслуживается прежний
+режим; не запускать общий `up` и не удалять новые monitoring volumes.
+
 На общем VPS работают `ctf_bot-bot-1` и `ctf_bot-db-1`. Их контейнеры, образы,
 сети, тома, каталог `/home/ctf/ctf_bot` и системная PostgreSQL неприкосновенны.
 Не перезапускать Docker, не менять firewall/daemon, не запускать prune, reboot,

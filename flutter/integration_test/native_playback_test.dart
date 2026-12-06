@@ -1,4 +1,7 @@
 import 'dart:io';
+import 'dart:async';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -64,6 +67,88 @@ void main() {
         await playback.toggle();
         expect(playback.player.state.playing, isTrue);
         await playback.stop();
+      } finally {
+        await playback.close();
+        await encryption.close();
+        await directory.delete(recursive: true);
+      }
+    },
+  );
+
+  testWidgets(
+    'native encrypted playlist preloads and transitions without reopen',
+    (tester) async {
+      MediaKit.ensureInitialized();
+      final directory = await Directory.systemTemp.createTemp(
+        'oleniy-gapless-',
+      );
+      final encryption = EncryptedAudio(directory, List.generate(32, (i) => i));
+      final playback = await Playback.create();
+      try {
+        await tester.pumpWidget(
+          const MaterialApp(home: Scaffold(body: Text('Gapless test'))),
+        );
+        Future<Track> tone(String id, double frequency) async {
+          const samples = 48000 * 3;
+          final data = ByteData(44 + samples * 2);
+          final bytes = data.buffer.asUint8List();
+          bytes.setRange(0, 4, 'RIFF'.codeUnits);
+          data.setUint32(4, bytes.length - 8, Endian.little);
+          bytes.setRange(8, 16, 'WAVEfmt '.codeUnits);
+          data.setUint32(16, 16, Endian.little);
+          data.setUint16(20, 1, Endian.little);
+          data.setUint16(22, 1, Endian.little);
+          data.setUint32(24, 48000, Endian.little);
+          data.setUint32(28, 96000, Endian.little);
+          data.setUint16(32, 2, Endian.little);
+          data.setUint16(34, 16, Endian.little);
+          bytes.setRange(36, 40, 'data'.codeUnits);
+          data.setUint32(40, samples * 2, Endian.little);
+          for (var i = 0; i < samples; i++) {
+            data.setInt16(
+              44 + i * 2,
+              (sin(2 * pi * frequency * i / 48000) * 6000).round(),
+              Endian.little,
+            );
+          }
+          final file = File('${directory.path}/$id.wav');
+          await file.writeAsBytes(bytes);
+          final result = await encryption.seal(
+            Track(
+              id: id,
+              title: id,
+              artist: 'Fixture',
+              source: file.path,
+              localPath: file.path,
+              durationMs: 3000,
+            ),
+          );
+          await file.delete();
+          return result;
+        }
+
+        final a = await tone('tone-a', 440), b = await tone('tone-b', 660);
+        final first = await encryption.source(a),
+            second = await encryption.source(b);
+        final adopted = Completer<void>();
+        var transitions = 0;
+        playback.onPreparedTransition = (track) async {
+          transitions++;
+          await playback.open(track, second);
+          if (!adopted.isCompleted) adopted.complete();
+        };
+        await playback.open(a, first);
+        await encryption.prefetch(b);
+        await playback.prepareNext(b, second);
+        await adopted.future.timeout(const Duration(seconds: 15));
+        expect(transitions, 1);
+        expect(playback.mediaItem.value!.id, b.id);
+        expect(playback.player.state.playing, isTrue);
+        await playback.player.stream.position
+            .firstWhere((p) => p.inMilliseconds > 100)
+            .timeout(const Duration(seconds: 5));
+        expect(playback.player.state.playlist.medias.length, 2);
+        expect(playback.player.state.playlist.index, 1);
       } finally {
         await playback.close();
         await encryption.close();

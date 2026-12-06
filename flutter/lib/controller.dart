@@ -92,6 +92,15 @@ class MusicController extends ChangeNotifier {
   int _advanceRevision = -1;
   int _advanceWaveRevision = -1;
   int _lastFailureRevision = -1;
+  Future<_ReadyAudio?>? _nextPreparation;
+  String? _nextPreparationId;
+  int _preparationRevision = 0;
+  int _preparationSession = -1;
+  int _preparationWave = -1;
+  int _preparedForPlayRevision = -1;
+  DateTime? _nextPreparationAfter;
+  bool _preparationEnabled = false;
+  bool _transitioningPrepared = false;
   Timer? _waveRetry;
   bool _waveWaiting = false;
   int _waveRetryAttempt = 0;
@@ -396,9 +405,15 @@ class MusicController extends ChangeNotifier {
     playback.onCompleted = completed;
     playback.onStop = stopWave;
     playback.onPrevious = previous;
+    _preparationEnabled = playback.runtimeType == Playback;
+    if (_preparationEnabled) {
+      playback.onPreparedTransition = _adoptPrepared;
+    }
     _playerErrors = playback.player.stream.error.listen(_playbackFailed);
     playback.onError = _playbackFailed;
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_preparationEnabled && current != null)
+        unawaited(_prepareFollowing());
       if (playback.player.state.playing &&
           !playback.player.state.buffering &&
           current != null) {
@@ -857,6 +872,11 @@ class MusicController extends ChangeNotifier {
   }
 
   void stopWave() {
+    _preparationRevision++;
+    _nextPreparation = null;
+    _nextPreparationId = null;
+    encryptedAudio?.clearPrefetch();
+    if (_preparationEnabled) unawaited(playback.clearPrepared());
     _waveRevision++;
     waveActive = false;
     waveLoading = false;
@@ -1106,6 +1126,50 @@ class MusicController extends ChangeNotifier {
     return updated;
   }
 
+  Future<_ReadyAudio> _resolveAudio(Track track) async {
+    var latest = displayTrack(track);
+    if (latest.scope != 'device' && latest.scope != session?.scope) {
+      throw StateError('Войдите в аккаунт владельца трека');
+    }
+    if (latest.kind == 'discovery') {
+      latest = await resolveDiscovery(latest);
+    }
+    if (latest.status != 'ready' && latest.localPath == null) {
+      throw StateError('Трек ещё обрабатывается на сервере');
+    }
+    String source;
+    Map<String, String> headers = {};
+    if (latest.localPath != null && await File(latest.localPath!).exists()) {
+      source = await encryptedAudio!.source(latest);
+    } else if (offlineOnly) {
+      throw StateError('Скачанный файл не найден на устройстве');
+    } else if (latest.kind == 'demo') {
+      final asset = latest.source.replaceFirst('asset:///', '');
+      final file = File(p.join(store.directory.path, p.basename(asset)));
+      if (!await file.exists()) {
+        await file.parent.create(recursive: true);
+        final data = await rootBundle.load(asset);
+        await file.writeAsBytes(
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          flush: true,
+        );
+      }
+      source = file.path;
+    } else if (latest.kind == 'hitmox') {
+      source = (await catalog.resolve(latest)).toString();
+      headers = catalog.mediaHeaders;
+    } else if (latest.kind == 'server') {
+      if (session?.scope != latest.scope) {
+        throw StateError('Войдите в аккаунт этого трека');
+      }
+      source = api.streamUri(latest.remoteId).toString();
+      headers = api.mediaHeaders;
+    } else {
+      source = latest.source;
+    }
+    return _ReadyAudio(latest, source, headers);
+  }
+
   Future<bool> play(
     Track track,
     List<Track> items, {
@@ -1129,48 +1193,42 @@ class MusicController extends ChangeNotifier {
     );
     final revision = ++_playRevision;
     try {
-      var latest = displayTrack(track);
-      if (latest.scope != 'device' && latest.scope != session?.scope) {
+      final selected = displayTrack(track);
+      if (selected.scope != 'device' && selected.scope != session?.scope) {
         throw StateError('Войдите в аккаунт владельца трека');
       }
-      if (latest.kind == 'discovery') {
-        latest = await resolveDiscovery(latest);
-        if (revision != _playRevision || _closed || _accountChanging) {
-          return false;
-        }
+      current = selected;
+      if (!keepWave || !waveActive) {
+        queue
+          ..clear()
+          ..addAll(queueSnapshot);
       }
-      if (latest.status != 'ready' && latest.localPath == null) {
-        throw StateError('Трек ещё обрабатывается на сервере');
+      notifyListeners();
+      final pending = _nextPreparation;
+      if (_preparationEnabled && _nextPreparationId != track.id) {
+        _preparationRevision++;
+        _nextPreparation = null;
+        _nextPreparationId = null;
+        encryptedAudio?.clearPrefetch();
+        unawaited(playback.clearPrepared());
       }
-      String source;
-      Map<String, String> headers = {};
-      if (latest.localPath != null && await File(latest.localPath!).exists()) {
-        source = await encryptedAudio!.source(latest);
-      } else if (offlineOnly) {
-        throw StateError('Скачанный файл не найден на устройстве');
-      } else if (latest.kind == 'demo') {
-        final asset = latest.source.replaceFirst('asset:///', '');
-        final file = File(p.join(store.directory.path, p.basename(asset)));
-        if (!await file.exists()) {
-          await file.parent.create(recursive: true);
-          final data = await rootBundle.load(asset);
-          await file.writeAsBytes(
-            data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-            flush: true,
-          );
-        }
-        source = file.path;
-      } else if (latest.kind == 'hitmox') {
-        source = (await catalog.resolve(latest)).toString();
-        headers = catalog.mediaHeaders;
-      } else if (latest.kind == 'server') {
-        if (session?.scope != latest.scope) {
-          throw StateError('Войдите в аккаунт этого трека');
-        }
-        source = api.streamUri(latest.remoteId).toString();
-        headers = api.mediaHeaders;
-      } else {
-        source = latest.source;
+      final prepared =
+          _nextPreparationId == track.id &&
+              pending != null &&
+              _preparationSession == _sessionRevision &&
+              _preparationWave == _waveRevision
+          ? await pending.timeout(
+              const Duration(seconds: 8),
+              onTimeout: () => null,
+            )
+          : null;
+      final ready = prepared ?? await _resolveAudio(track);
+      final latest = ready.track;
+      final source = ready.source;
+      final headers = ready.headers;
+      if (offlineOnly && latest.localPath == null ||
+          latest.scope != 'device' && latest.scope != session?.scope) {
+        throw StateError('Трек недоступен в текущем аккаунте или офлайн');
       }
       if (revision != _playRevision || _closed || _accountChanging) {
         return false;
@@ -1187,6 +1245,8 @@ class MusicController extends ChangeNotifier {
         queue.add(latest);
       }
       current = latest;
+      // UI must not wait for network/player initialization or JSON persistence.
+      notifyListeners();
       await playback.open(
         offlineOnly ? latest.copyWith(artwork: '') : latest,
         source,
@@ -1205,12 +1265,9 @@ class MusicController extends ChangeNotifier {
         ..add(latest.id);
       if (history.length > 200) history.removeAt(0);
       if (!_tracksById.containsKey(latest.id)) _upsert(latest);
-      try {
-        await save();
-      } catch (e) {
-        report(e);
-      }
+      unawaited(save().catchError((Object e) => report(e)));
       notifyListeners();
+      if (_preparationEnabled) unawaited(_prepareFollowing());
       return true;
     } catch (e) {
       if (revision == _playRevision) {
@@ -1218,6 +1275,118 @@ class MusicController extends ChangeNotifier {
         report(e);
       }
       return false;
+    }
+  }
+
+  Future<void> _adoptPrepared(Track track) async {
+    if (_transitioningPrepared ||
+        _closed ||
+        _accountChanging ||
+        current?.id == track.id)
+      return;
+    final index = queue.indexWhere(
+      (item) => item.id == _nextPreparationId || item.id == track.id,
+    );
+    if (index < 0 ||
+        _preparedForPlayRevision != _playRevision ||
+        _preparationSession != _sessionRevision ||
+        _preparationWave != _waveRevision ||
+        !signedIn ||
+        offlineOnly && track.localPath == null)
+      return;
+    _transitioningPrepared = true;
+    try {
+      // Discovery candidates can resolve to a different source ID. Reuse the
+      // original queue key so play() consumes the already-resolved lookahead.
+      await play(queue[index], List.of(queue), keepWave: waveActive);
+    } finally {
+      _transitioningPrepared = false;
+    }
+  }
+
+  Future<void> _prepareFollowing() async {
+    if (!_preparationEnabled ||
+        _closed ||
+        _accountChanging ||
+        current == null ||
+        !signedIn)
+      return;
+    if (_nextPreparationAfter != null &&
+        DateTime.now().isBefore(_nextPreparationAfter!))
+      return;
+    if (shuffle || repeat == RepeatMode.one || queue.length < 2) {
+      if (_nextPreparationId != null) {
+        _nextPreparationId = null;
+        _nextPreparation = null;
+        _preparationRevision++;
+        encryptedAudio?.clearPrefetch();
+        await playback.clearPrepared();
+      }
+      return;
+    }
+    final index = queue.indexWhere((item) => item.id == current!.id);
+    var next = index + 1;
+    if (next >= queue.length) {
+      if (repeat == RepeatMode.all && !waveActive) {
+        next = 0;
+      } else {
+        return;
+      }
+    }
+    final candidate = queue[next];
+    if (offlineOnly && candidate.localPath == null ||
+        candidate.status != 'ready' && candidate.localPath == null ||
+        waveActive && !_waveEligible(candidate))
+      return;
+    if (_nextPreparationId == candidate.id &&
+        _nextPreparation != null &&
+        _preparationSession == _sessionRevision &&
+        _preparationWave == _waveRevision)
+      return;
+    final revision = ++_preparationRevision;
+    final playRevision = _playRevision;
+    final waveRevision = _waveRevision;
+    _nextPreparationId = candidate.id;
+    _preparationSession = _sessionRevision;
+    _preparationWave = waveRevision;
+    _preparedForPlayRevision = playRevision;
+    final operation = () async {
+      try {
+        final ready = await _resolveAudio(candidate);
+        if (_closed ||
+            _accountChanging ||
+            revision != _preparationRevision ||
+            waveRevision != _waveRevision ||
+            offlineOnly && ready.track.localPath == null)
+          return null;
+        // A manual tap may be waiting on this SAME resolver. Return the ready
+        // source, but never append it speculatively to a changed playback.
+        if (playRevision != _playRevision) return ready;
+        if (ready.track.localPath != null)
+          await encryptedAudio?.prefetch(ready.track);
+        if (_closed ||
+            revision != _preparationRevision ||
+            playRevision != _playRevision)
+          return null;
+        await playback.prepareNext(
+          ready.track,
+          ready.source,
+          headers: ready.headers,
+        );
+        return ready;
+      } catch (_) {
+        // A failed lookahead never interrupts the playing track; demand retries.
+        return null;
+      }
+    }();
+    _nextPreparation = operation;
+    final result = await operation;
+    if (result == null && revision == _preparationRevision) {
+      _nextPreparationId = null;
+      _nextPreparation = null;
+      _nextPreparationAfter = DateTime.now().add(const Duration(seconds: 15));
+    } else if (result != null) {
+      _nextPreparationAfter = null;
     }
   }
 
@@ -1286,6 +1455,11 @@ class MusicController extends ChangeNotifier {
       if (online) unawaited(api.recordWaveEvent(current!, 'skip'));
       final rejected = waveFeedback.recordSkip(current!);
       if (rejected != null) {
+        _preparationRevision++;
+        _nextPreparation = null;
+        _nextPreparationId = null;
+        encryptedAudio?.clearPrefetch();
+        if (_preparationEnabled) unawaited(playback.clearPrepared());
         waveStatus = 'Меняем исполнителя: $rejected';
         final index = queue.indexWhere((t) => t.id == current!.id);
         if (index >= 0) {
@@ -1296,9 +1470,11 @@ class MusicController extends ChangeNotifier {
         notifyListeners();
       }
     }
+    final operation = _advance(manual: manual);
+    // _advance synchronously calls play(), which increments _playRevision.
+    // Store AFTER starting so identical pending taps coalesce correctly.
     _advanceRevision = _playRevision;
     _advanceWaveRevision = _waveRevision;
-    final operation = _advance(manual: manual);
     _advanceOperation = operation;
     unawaited(
       operation.whenComplete(() {
@@ -1409,11 +1585,13 @@ class MusicController extends ChangeNotifier {
 
   void toggleShuffle() {
     shuffle = !shuffle;
+    if (_preparationEnabled) unawaited(_prepareFollowing());
     notifyListeners();
   }
 
   void toggleRepeat() {
     repeat = RepeatMode.values[(repeat.index + 1) % RepeatMode.values.length];
+    if (_preparationEnabled) unawaited(_prepareFollowing());
     notifyListeners();
   }
 
@@ -1658,6 +1836,9 @@ class MusicController extends ChangeNotifier {
   Future<void> close({bool persist = true}) async {
     if (_closed) return;
     _closed = true;
+    _preparationRevision++;
+    _nextPreparation = null;
+    _nextPreparationId = null;
     _playRevision++;
     _sessionRevision++;
     _catalogRevision++;
@@ -1687,4 +1868,11 @@ class MusicController extends ChangeNotifier {
     }
     super.dispose();
   }
+}
+
+class _ReadyAudio {
+  const _ReadyAudio(this.track, this.source, this.headers);
+  final Track track;
+  final String source;
+  final Map<String, String> headers;
 }

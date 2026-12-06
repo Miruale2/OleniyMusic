@@ -3,6 +3,10 @@
 Клиент для Android, iOS, macOS, Windows и Linux с общей библиотекой Dart.
 Сервер в `../backend` и маршруты gateway сохраняют прежний API.
 
+1.4.1: проверка обновлений/платформенные пакеты, Android installer confirmation,
+подготовка следующего трека и быстрые кнопки — см. `UPDATES.md`.
+Мониторинг сервера: `../deploy/production/monitoring/README.md`.
+
 ## Запуск
 
 Нужен Flutter **3.50.1 stable / Dart 3.14** (версия зафиксирована в CI).

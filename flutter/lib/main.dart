@@ -11,6 +11,7 @@ import 'controller.dart';
 import 'models.dart';
 import 'widgets/account_dialog.dart';
 import 'widgets/account_boundary.dart';
+import 'widgets/app_update_scope.dart';
 import 'widgets/artwork.dart';
 import 'widgets/discovery_page.dart';
 import 'widgets/mobile_player.dart';
@@ -119,7 +120,10 @@ class OleniyApp extends StatelessWidget {
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         home: AccountBoundary(
           controller: controller,
-          child: MusicShell(controller: controller),
+          child: AppUpdateScope(
+            controller: controller,
+            child: MusicShell(controller: controller),
+          ),
         ),
       ),
     ),
@@ -1428,9 +1432,10 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
           ),
       ],
       const SizedBox(height: 32),
-      const Text('Олений Music · Flutter 1.4.0'),
+      const Text('Олений Music · Flutter 1.4.1'),
+      const CheckAppUpdatesButton(),
       const SizedBox(height: 6),
-      const Text('Android · iOS · macOS · Windows'),
+      const Text('Android · iOS · macOS · Windows · Linux'),
       const SizedBox(height: 24),
     ],
   );

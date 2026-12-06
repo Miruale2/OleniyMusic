@@ -103,6 +103,42 @@ void main() {
     }
   }
 
+  test(
+    'lookahead authenticates one block and clearing/replacing preserves ranges',
+    () async {
+      final first = await service.seal(
+        await input(size: _chunk + 3000, id: 'warm-a', seed: 1),
+      );
+      final second = await service.seal(
+        await input(size: _chunk + 2000, id: 'warm-b', seed: 2),
+      );
+      await service.prefetch(first);
+      final url = await service.source(first);
+      expect(
+        (await fetch(url, range: 'bytes=0-511')).bytes,
+        expected(0, 512, seed: 1),
+      );
+      await service.prefetch(second);
+      expect(
+        (await fetch(url, range: 'bytes=0-511')).bytes,
+        expected(0, 512, seed: 1),
+      );
+      service.clearPrefetch();
+      final other = await service.source(second);
+      expect(
+        (await fetch(other, range: 'bytes=10-1023')).bytes,
+        expected(10, 1024, seed: 2),
+      );
+      await service.prefetch(second);
+      // Corrupt header must still be rejected before a cached data block is used.
+      await flip(second.localPath!, 64);
+      await expectLater(
+        service.source(second),
+        throwsA(isA<FormatException>()),
+      );
+    },
+  );
+
   test('requires a copied, valid 256-bit key', () async {
     for (final bad in [
       <int>[],

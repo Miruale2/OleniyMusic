@@ -17,6 +17,8 @@ type Config struct {
 	AllowResearch    bool
 	TrustProxy       bool
 	AuthRateLimit    int
+	MetricsAddress   string
+	MetricsTokenFile string
 }
 
 func Load() (Config, error) {
@@ -24,6 +26,11 @@ func Load() (Config, error) {
 	c.RecommenderModel = os.Getenv("RECOMMENDER_MODEL")
 	c.AllowResearch = os.Getenv("RECOMMENDER_ALLOW_RESEARCH") == "true"
 	c.TrustProxy = os.Getenv("TRUST_PROXY") == "true"
+	c.MetricsAddress = os.Getenv("METRICS_ADDR")
+	c.MetricsTokenFile = os.Getenv("METRICS_TOKEN_FILE")
+	if c.MetricsAddress != "" && !filepath.IsAbs(c.MetricsTokenFile) {
+		return c, fmt.Errorf("METRICS_TOKEN_FILE must be an absolute secret-file path when metrics are enabled")
+	}
 	c.AuthRateLimit = 20
 	if raw := os.Getenv("AUTH_REQUESTS_PER_MINUTE"); raw != "" {
 		limit, errRate := strconv.Atoi(raw)

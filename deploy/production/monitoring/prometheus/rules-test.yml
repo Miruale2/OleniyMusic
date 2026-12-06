@@ -1,0 +1,26 @@
+rule_files: [rules.yml]
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'up{job="oleniy",service="api",instance="api:9108"}'
+        values: '1 0x8'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: OleniyMetricsUnavailable
+        exp_alerts:
+          - exp_labels: {job: oleniy, service: api, instance: 'api:9108', severity: critical}
+            exp_annotations: {summary: 'Oleniy api metrics are unavailable'}
+  - interval: 30s
+    input_series:
+      - series: 'up{job="oleniy",service="api",instance="api:9108"}'
+        values: '1x8'
+      - series: 'oleniy_database_up{job="oleniy",service="api",instance="api:9108"}'
+        values: '1x8'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: OleniyMetricsUnavailable
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OleniyDatabaseUnavailable
+        exp_alerts: []

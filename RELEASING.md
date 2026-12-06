@@ -1,5 +1,13 @@
 # Android, Apple и desktop → GitHub Releases
 
+## 1.4.1
+
+Версия1.4.1+23 включает updater и подготовку следующего трека. Backend с
+private metrics и Prometheus/Grafana уже развёрнут отдельно; приложение не
+устанавливает серверные контейнеры. Настройки доступа к мониторингу приватные.
+Release notes: `flutter/UPDATES.md`, `deploy/production/monitoring/README.md`.
+1.4.0 для всех пяти платформ опубликован и остаётся неизменяемым.
+
 ## Текущая ветка с Go backend
 
 ### Повторная сборка остальных платформ для уже опубликованного Android

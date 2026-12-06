@@ -1,5 +1,14 @@
 # Проверка входа, офлайна и безопасности · 5 декабря 2026
 
+Дополнение6декабря:1.4.0 опубликован для всех пяти платформ, мониторинг развёрнут
+и проверен (см. `deploy/production/monitoring/README.md`). Updater1.4.1 доверяет
+только опубликованным stable assets нашего репозитория, manifest/digest/size и
+SHA-256; Android native дополнительно проверяет package/version/certificate,
+а системный установщик — подпись. Подтверждение установки обязательно.
+Ни bootstrap Grafana password, ни encryption key/metrics token не в Git/APK.
+Нативная предзагрузка ограничена playing+next,4MiB+1MiB offline warm block,
+diskcache выключен. Полного independent native/container audit не добавлялось.
+
 Статус после отдельного разрешения владельца: **backend и миграция003 развёрнуты
 и проверены на VPS;93919fa запушен, Android1.4.0 опубликован**.
 Остальные платформы требуют исправления CI-зависимости PyYAML (см. RELEASING.md).

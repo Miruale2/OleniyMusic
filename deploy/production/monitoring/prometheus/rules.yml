@@ -1,0 +1,37 @@
+groups:
+  - name: oleniy
+    rules:
+      - alert: OleniyMetricsUnavailable
+        expr: up{job="oleniy"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Oleniy {{ $labels.service }} metrics are unavailable'
+      - alert: OleniyDatabaseUnavailable
+        expr: oleniy_database_up{job="oleniy",service="api"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Oleniy application database sampling failed'
+      - alert: OleniyAPIErrors
+        expr: >-
+          sum(rate(oleniy_http_requests_total{job="oleniy",status_class="5xx"}[5m]))
+          / clamp_min(sum(rate(oleniy_http_requests_total{job="oleniy"}[5m])), 0.001) > 0.05
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Oleniy API 5xx rate exceeds 5 percent'
+      - alert: OleniyAPILatency
+        expr: >-
+          histogram_quantile(0.95,
+          sum by (le) (rate(oleniy_http_request_duration_seconds_bucket{job="oleniy",route!~".*stream.*|.*health.*|POST /api/upload/.*"}[5m]))) > 2
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Oleniy interactive API p95 exceeds 2 seconds'
+      - alert: OleniyAPIMemory
+        expr: process_resident_memory_bytes{job="oleniy",service="api"} > 110 * 1024 * 1024
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Oleniy API is approaching its memory limit'
