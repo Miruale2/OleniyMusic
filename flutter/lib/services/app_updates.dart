@@ -31,8 +31,8 @@ class AppUpdates {
       _ownsClient = client == null,
       platform = platform ?? currentPlatform;
 
-  static const currentVersion = '1.4.1';
-  static const currentBuild = 23;
+  static const currentVersion = '1.4.2';
+  static const currentBuild = 24;
   static const releases = 'https://github.com/Miruale2/OleniyMusic/releases';
   static const certificateSha256 =
       '64e6dd07529381caa08d5ac29034a012f635a1e52b0287964bd064c828fdda33';
@@ -215,6 +215,8 @@ class AppUpdates {
     }
     final partial = File('${target.path}.partial');
     IOSink? sink;
+    final progressClock = Stopwatch()..start();
+    var lastProgress = -100;
     try {
       final response = await _client
           .send(http.Request('GET', update.download))
@@ -242,7 +244,11 @@ class AppUpdates {
           throw const FormatException('Превышен размер обновления');
         sink.add(chunk);
         await sink.flush();
-        onProgress?.call(received, update.bytes);
+        if (received == update.bytes ||
+            progressClock.elapsedMilliseconds - lastProgress >= 100) {
+          lastProgress = progressClock.elapsedMilliseconds;
+          onProgress?.call(received, update.bytes);
+        }
       }
       await sink.close();
       sink = null;

@@ -33,6 +33,7 @@ class _AppUpdateScopeState extends State<AppUpdateScope>
   String? message;
   DateTime? lastCheck;
   bool foreground = true;
+  late bool _wasOnline;
   bool get online => widget.controller.online;
   Directory get directory =>
       Directory(p.join(widget.controller.store.directory.path, 'updates'));
@@ -40,6 +41,7 @@ class _AppUpdateScopeState extends State<AppUpdateScope>
   @override
   void initState() {
     super.initState();
+    _wasOnline = online;
     WidgetsBinding.instance.addObserver(this);
     widget.controller.addListener(changed);
     // Tests/embedded shells do not opt into network update checks.
@@ -50,7 +52,9 @@ class _AppUpdateScopeState extends State<AppUpdateScope>
   }
 
   void changed() {
-    if (mounted) setState(() {});
+    if (!mounted || online == _wasOnline) return;
+    _wasOnline = online;
+    setState(() {});
     if (widget.controller.requireAccount && online) unawaited(check());
   }
 
@@ -128,7 +132,7 @@ class _AppUpdateScopeState extends State<AppUpdateScope>
             });
         },
       );
-      if (mounted)
+      if (mounted && available?.key == update.key)
         setState(() {
           downloaded = file;
           message = 'Пакет скачан, SHA-256 проверен';

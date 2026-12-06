@@ -196,9 +196,10 @@ jobs:
     needs: [prepare, apk]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     permissions:
       contents: write
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -206,10 +207,20 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       TARGET: ${{ github.sha }}
     steps:
+      - uses: actions/checkout@v5
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Verify publication source
+        run: test "$(git rev-parse HEAD)" = "$TARGET"
       - uses: actions/download-artifact@v4
         with:
           name: android-${{ needs.prepare.outputs.version }}
           path: release
+      - name: Require real native Android verification before publication
+        run: python3 scripts/wait-native-validation.py --commit "$TARGET"
       - name: Publish only after all assets are uploaded
         run: |
           set -euo pipefail

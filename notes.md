@@ -1031,3 +1031,35 @@ applicable, and focused source-failure regression independently verifies guard.
   MemAvailable879968KiB; bot and DB originalStartedAt/restart0/DBhealthy match
   pre-monitoringcheckpoint. Monitoring credentials remain owner0600noteonly.
   No auto-update installation forced; existing1.4.0requires1manualinstall.
+
+2026-12-06 · Codex · repeat audit for1.4.2, no existing release replacement.
+- Owner asked to recheck/push/release. Started clean server branch atf56f702,
+  remote/latest1.4.1 and23platform assets confirmed. VPSread-only health/targets/
+  credentialsCSP/data queries pass; API/Grafana/Promrestart0/OOMfalse, all4targets
+  up, MemAvailable862168KiB. Bot+DB originalStartedAt/restart0/health unchanged;
+  no deployed code/container/network/DB changes in this audit.
+- Found and fixed lookahead race: UI selectedB immediately while network waits,
+  timer could queueC on still-playingA. Track-opening generation now gates
+  speculation, including failure paths; a deterministic regression crosses the
+  actual1second tick whileBresolve is blocked and proves onlyB thenC are queued.
+- Suppressed duplicate controller completion while native engine owns a queued
+  successor (EOF may precede playlist event). Failed native append clears prepared
+  state. Added EOF-order regression; existing nativeengine/Range/tamper tests pass.
+- Updater scope reacts only to connectivity changes, not every playback tick;
+  transfer progress throttled100ms, stale download cannot attach to a newer
+  available manifest. Added actual1byte-chunk progress/cancellation regression.
+  Release metadata also checks currentBuild matches pubspec when present.
+-1.4.2+24 bumped without changing1.4.1tag/artifacts. Android integration now
+  --no-dds with always-collected logcat/activityexit diagnostics and real failure
+  code. Release publisher gates exact-source verify+android-integration success;
+  missing/skipped/cancelled/crashednative never counts as success. Added3gate tests.
+- Final fresh local isolatedPostgres verification PASSED: govet/gorace all packages
+  with DB, modelNumPyGolden,3binaries/migration/bootstrap refusal, actualGoAPI/
+  worker/importer+private3scrapes. Flutter407passed/1publicsmoke skip; analyze
+  0errors/warnings (Material/styleinfos only).47Pythonhelper/profiletests and8ML
+  tests/actionlint/format/diffchecks pass; govulncheck no known vulnerabilities.
+  First attempt pub-get hung on workstation network and was stopped; final run
+  used offline dependency resolution and --no-pub, local services all stopped.
+  Logs .tools/security-audit/recheck-142/ ignored, no productionloadtest.
+- Next step: native Android CI with diagnostics, compile/audit new APK, publish
+ 1.4.2only after those checks. Physical Samsung/iPhone not connected locally.

@@ -21,6 +21,8 @@ class Streams implements mk.PlayerStream {
   @override
   Stream<Duration> get duration => const Stream.empty();
   @override
+  Stream<String> get error => const Stream.empty();
+  @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
@@ -130,6 +132,28 @@ void main() {
       await playback.prepareNext(c, c.source);
       expect(engine.state.playlist.medias.length, 2);
       expect(engine.state.playlist.medias.first.uri, b.source);
+      await playback.close();
+    },
+  );
+
+  test(
+    'current EOF does not call controller advance while native successor is queued',
+    () async {
+      final engine = Engine();
+      final playback = Playback(engine: engine);
+      var completions = 0;
+      playback.onCompleted = () async {
+        completions++;
+      };
+      await playback.open(a, a.source);
+      await playback.prepareNext(b, b.source);
+      engine.stream.completions.add(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(completions, 0);
+      await playback.clearPrepared();
+      engine.stream.completions.add(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(completions, 1);
       await playback.close();
     },
   );

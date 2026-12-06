@@ -101,6 +101,7 @@ class MusicController extends ChangeNotifier {
   DateTime? _nextPreparationAfter;
   bool _preparationEnabled = false;
   bool _transitioningPrepared = false;
+  int? _openingRevision;
   Timer? _waveRetry;
   bool _waveWaiting = false;
   int _waveRetryAttempt = 0;
@@ -1192,6 +1193,7 @@ class MusicController extends ChangeNotifier {
           : items,
     );
     final revision = ++_playRevision;
+    _openingRevision = revision;
     try {
       final selected = displayTrack(track);
       if (selected.scope != 'device' && selected.scope != session?.scope) {
@@ -1267,7 +1269,6 @@ class MusicController extends ChangeNotifier {
       if (!_tracksById.containsKey(latest.id)) _upsert(latest);
       unawaited(save().catchError((Object e) => report(e)));
       notifyListeners();
-      if (_preparationEnabled) unawaited(_prepareFollowing());
       return true;
     } catch (e) {
       if (revision == _playRevision) {
@@ -1275,6 +1276,11 @@ class MusicController extends ChangeNotifier {
         report(e);
       }
       return false;
+    } finally {
+      if (_openingRevision == revision) {
+        _openingRevision = null;
+        if (_preparationEnabled && !_closed) unawaited(_prepareFollowing());
+      }
     }
   }
 
@@ -1306,6 +1312,8 @@ class MusicController extends ChangeNotifier {
 
   Future<void> _prepareFollowing() async {
     if (!_preparationEnabled ||
+        _openingRevision != null ||
+        playbackError != null ||
         _closed ||
         _accountChanging ||
         current == null ||

@@ -45,7 +45,13 @@ class Playback extends BaseAudioHandler with SeekHandler {
     );
     _subscriptions.add(
       player.stream.completed.listen((completed) {
-        if (completed && !_closed && _trackGeneration == _generation) {
+        // mpv can report EOF for the current item before its playlist event.
+        // With a queued successor the native engine owns that transition;
+        // advancing the controller here would skip/reopen it.
+        if (completed &&
+            !_closed &&
+            _prepared == null &&
+            _trackGeneration == _generation) {
           unawaited(_consume(() async => onCompleted?.call()));
         }
       }, onError: _report),
@@ -105,7 +111,13 @@ class Playback extends BaseAudioHandler with SeekHandler {
       final media = Media(source, httpHeaders: Map.of(headers));
       _prepared = _PreparedMedia(track, media.uri);
       _announcedPrepared = false;
-      await player.add(media);
+      try {
+        await player.add(media);
+      } catch (_) {
+        _prepared = null;
+        _announcedPrepared = false;
+        rethrow;
+      }
     });
   }
 

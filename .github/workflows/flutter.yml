@@ -1,9 +1,9 @@
 name: Flutter platforms
 on:
   push:
-    paths: ['flutter/**', '.github/workflows/flutter.yml']
+    paths: ['flutter/**', 'scripts/test-android-native.sh', '.github/workflows/flutter.yml']
   pull_request:
-    paths: ['flutter/**', '.github/workflows/flutter.yml']
+    paths: ['flutter/**', 'scripts/test-android-native.sh', '.github/workflows/flutter.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -88,6 +88,7 @@ jobs:
           if-no-files-found: error
   android-integration:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         env:
@@ -122,4 +123,11 @@ jobs:
           arch: x86_64
           target: google_apis
           working-directory: flutter
-          script: flutter test integration_test/android_player_test.dart -d emulator-5554
+          script: bash ../scripts/test-android-native.sh emulator-5554
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-native-diagnostics
+          path: dist/android-native/
+          if-no-files-found: warn
+          retention-days: 7

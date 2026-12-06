@@ -7,8 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:oleniy_music/services/app_updates.dart';
 
-const version = '1.4.2';
-const build = 24;
+const version = '1.4.3';
+const build = 25;
 const tag = 'android-v$version';
 const prefix = 'Oleniy-Music-$version';
 final bytes = List<int>.generate(2048, (i) => i % 256);
@@ -218,7 +218,13 @@ void main() {
       );
       addTearDown(() => directory.delete(recursive: true));
       final service = AppUpdates(
-        client: MockClient((_) async => http.Response.bytes(bytes, 200)),
+        client: MockClient.streaming(
+          (_, _) async => http.StreamedResponse(
+            Stream<List<int>>.fromIterable(bytes.map((byte) => [byte])),
+            200,
+            contentLength: bytes.length,
+          ),
+        ),
       );
       final offer = AppUpdate(
         version: version,
@@ -235,6 +241,49 @@ void main() {
         throwsStateError,
       );
       expect(await directory.list().toList(), isEmpty);
+      service.close();
+    },
+  );
+
+  test(
+    'stream progress is throttled rather than rebuilding UI for every byte chunk',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'updates-progress-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final service = AppUpdates(
+        client: MockClient.streaming(
+          (_, _) async => http.StreamedResponse(
+            Stream<List<int>>.fromIterable(bytes.map((byte) => [byte])),
+            200,
+            contentLength: bytes.length,
+          ),
+        ),
+      );
+      final offer = AppUpdate(
+        version: version,
+        build: build,
+        platform: 'android',
+        page: Uri.parse(AppUpdates.releases),
+        download: Uri.parse(assetUrl('$prefix.apk')),
+        fileName: '$prefix.apk',
+        bytes: bytes.length,
+        sha256: digest,
+      );
+      var updates = 0, last = 0;
+      final clock = Stopwatch()..start();
+      await service.download(
+        offer,
+        directory,
+        onProgress: (received, total) {
+          updates++;
+          last = received;
+          expect(total, bytes.length);
+        },
+      );
+      expect(last, bytes.length);
+      expect(updates, lessThanOrEqualTo(clock.elapsedMilliseconds ~/ 100 + 2));
       service.close();
     },
   );

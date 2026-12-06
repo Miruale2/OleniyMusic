@@ -27,6 +27,9 @@ def metadata(root=ROOT, ref=None):
         updates = updates_path.read_text()
         if not re.search(rf"currentVersion\s*=\s*'{re.escape(version)}'\s*;", updates):
             raise ValueError("AppUpdates.currentVersion must match pubspec.yaml")
+        updater_build = re.search(r"currentBuild\s*=\s*(\d+)\s*;", updates)
+        if updater_build and int(updater_build.group(1)) != int(code):
+            raise ValueError("AppUpdates.currentBuild must match pubspec.yaml versionCode")
     tag = f"android-v{version}"
     ref = os.environ.get("GITHUB_REF", "") if ref is None else ref
     if ref.startswith("refs/tags/") and ref != f"refs/tags/{tag}":

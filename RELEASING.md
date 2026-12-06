@@ -1,5 +1,12 @@
 # Android, Apple и desktop → GitHub Releases
 
+## Повторная проверка1.4.2
+
+Версия1.4.2+24 предназначена для исправлений после повторного аудита1.4.1.
+Published1.4.1 не перезаписывается. Прогон Android integration использует
+`--no-dds`; при любом результате сохраняет logcat/Activity exit-info и настоящий
+exitcode. Ошибки native runtime нельзя считать просто «ошибкой CI» без logcat.
+
 ## 1.4.1
 
 Версия1.4.1+23 включает updater и подготовку следующего трека. Backend с

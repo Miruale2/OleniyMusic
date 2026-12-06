@@ -3,7 +3,7 @@
 Клиент для Android, iOS, macOS, Windows и Linux с общей библиотекой Dart.
 Сервер в `../backend` и маршруты gateway сохраняют прежний API.
 
-1.4.1: проверка обновлений/платформенные пакеты, Android installer confirmation,
+1.4.2: повторно проверенная предзагрузка, обновления/платформенные пакеты, Android installer confirmation,
 подготовка следующего трека и быстрые кнопки — см. `UPDATES.md`.
 Мониторинг сервера: `../deploy/production/monitoring/README.md`.
 

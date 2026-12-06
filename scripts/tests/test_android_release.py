@@ -44,6 +44,12 @@ class ReleaseMetadataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "AppUpdates"):
             release.metadata(self.root, "")
 
+    def test_stale_updater_build_is_rejected_even_with_matching_version(self):
+        source = self.root / "flutter/lib/services/app_updates.dart"
+        source.write_text("static const currentVersion = '1.3.4';\nstatic const currentBuild = 15;\n")
+        with self.assertRaisesRegex(ValueError, "currentBuild"):
+            release.metadata(self.root, "")
+
     def test_server_branch_without_legacy_updater_uses_pubspec(self):
         (self.root / "flutter/lib/services/app_updates.dart").unlink()
         self.assertEqual(

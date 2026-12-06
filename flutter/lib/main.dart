@@ -1432,7 +1432,7 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
           ),
       ],
       const SizedBox(height: 32),
-      const Text('Олений Music · Flutter 1.4.1'),
+      const Text('Олений Music · Flutter 1.4.2'),
       const CheckAppUpdatesButton(),
       const SizedBox(height: 6),
       const Text('Android · iOS · macOS · Windows · Linux'),
