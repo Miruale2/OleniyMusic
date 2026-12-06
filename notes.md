@@ -1063,3 +1063,13 @@ applicable, and focused source-failure regression independently verifies guard.
   Logs .tools/security-audit/recheck-142/ ignored, no productionloadtest.
 - Next step: native Android CI with diagnostics, compile/audit new APK, publish
  1.4.2only after those checks. Physical Samsung/iPhone not connected locally.
+
+- Actual fresh Android diagnostics on69a259c identified a tooling failure, not
+  conjecture: UI/audio test executed (+1), no AndroidRuntime FATAL/native crash,
+  but `flutter test --no-dds` subscribed to DDS-only
+  integration_test.VmServiceProxyGoldenFileComparator and got Invalidparams.
+  Both initial/reference artifacts were retained; failure was NOT filtered away.
+  Switched to official integrationDriver over flutter drive --no-dds, with the
+  same strict exitcode/logcat capture. Now runs UI/audio AND encrypted2track
+  nativegapless tests; verifies real Android updater channel rejects externalAPK
+  without launching installer. Old unpublished1.4.2candidate will not be tagged.

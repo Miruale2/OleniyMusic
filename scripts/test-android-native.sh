@@ -17,7 +17,11 @@ collect() {
 trap collect EXIT
 "$ADB" -s "$DEVICE" logcat -c
 cd "$ROOT/flutter"
-# DDS is not required by integration_test and was unreliable on hosted runners.
-# Keep the true exit code. Do not turn a crashed app into a passing CI job.
-"$FLUTTER_BIN" test integration_test/android_player_test.dart \
-  -d "$DEVICE" --no-dds --reporter expanded 2>&1 | tee "$LOG/flutter-test.txt"
+# Use the official integrationDriver: Flutter 3.50's `test --no-dds` tries
+# to subscribe to a DDS-only golden comparator stream, even without goldens.
+# A failing driver/test still fails the job. No filtering/ignoring failures.
+for target in integration_test/android_player_test.dart integration_test/native_playback_test.dart; do
+  "$FLUTTER_BIN" drive --target="$target" \
+    --driver=test_driver/integration_test.dart -d "$DEVICE" --no-dds \
+    --no-keep-app-running 2>&1 | tee -a "$LOG/flutter-test.txt"
+done

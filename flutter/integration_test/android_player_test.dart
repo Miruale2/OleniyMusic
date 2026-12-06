@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:integration_test/integration_test.dart';
@@ -48,6 +49,25 @@ void main() {
       );
       try {
         await controller.load();
+        if (Platform.isAndroid) {
+          const updates = MethodChannel('dev.oleniy.music/updates');
+          expect(await updates.invokeMethod<bool>('unmetered'), isA<bool>());
+          // Verify the real native channel without launching any installer:
+          // an arbitrary external APK must fail before archive inspection.
+          await expectLater(
+            updates.invokeMethod<String>('install', {
+              'path': '/sdcard/untrusted-update.apk',
+              'build': 999999,
+            }),
+            throwsA(
+              isA<PlatformException>().having(
+                (error) => error.code,
+                'code',
+                'UPDATE_REJECTED',
+              ),
+            ),
+          );
+        }
         await tester.pumpWidget(OleniyApp(controller: controller));
         await tester.pump(const Duration(milliseconds: 600));
         final demos = controller.tracks.where((t) => t.kind == 'demo').toList();
