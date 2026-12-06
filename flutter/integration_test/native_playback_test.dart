@@ -15,6 +15,26 @@ import 'package:media_kit/media_kit.dart' show MediaKit;
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  Playback? mobileHandler;
+  Future<Playback> createPlayback() async {
+    if (Platform.isAndroid || Platform.isIOS) {
+      // audio_service must be initialized only once per application process.
+      return mobileHandler ??= await Playback.create();
+    }
+    return Playback.create();
+  }
+
+  Future<void> releasePlayback(Playback playback) async {
+    if (identical(playback, mobileHandler)) {
+      await playback.stop();
+    } else {
+      await playback.close();
+    }
+  }
+
+  tearDownAll(() async {
+    await mobileHandler?.close();
+  });
   testWidgets(
     'native player decodes encrypted demo and seeks using HTTP ranges',
     (tester) async {
@@ -26,7 +46,7 @@ void main() {
         directory,
         List<int>.generate(32, (i) => i),
       );
-      final playback = await Playback.create();
+      final playback = await createPlayback();
       try {
         await tester.pumpWidget(
           MaterialApp(
@@ -68,7 +88,7 @@ void main() {
         expect(playback.player.state.playing, isTrue);
         await playback.stop();
       } finally {
-        await playback.close();
+        await releasePlayback(playback);
         await encryption.close();
         await directory.delete(recursive: true);
       }
@@ -83,7 +103,7 @@ void main() {
         'oleniy-gapless-',
       );
       final encryption = EncryptedAudio(directory, List.generate(32, (i) => i));
-      final playback = await Playback.create();
+      final playback = await createPlayback();
       try {
         await tester.pumpWidget(
           const MaterialApp(home: Scaffold(body: Text('Gapless test'))),
@@ -150,7 +170,7 @@ void main() {
         expect(playback.player.state.playlist.medias.length, 2);
         expect(playback.player.state.playlist.index, 1);
       } finally {
-        await playback.close();
+        await releasePlayback(playback);
         await encryption.close();
         await directory.delete(recursive: true);
       }

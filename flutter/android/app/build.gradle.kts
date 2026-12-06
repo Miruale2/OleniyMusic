@@ -5,7 +5,10 @@ plugins {
 }
 
 android {
-    namespace = "dev.oleniy.oleniy_music"
+    // Match the installed ID: Flutter's pre-build device discovery falls back
+    // to namespace. A different namespace made native tests stop/uninstall the
+    // wrong package while the actual audio service process remained alive.
+    namespace = "dev.oleniy.music"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 

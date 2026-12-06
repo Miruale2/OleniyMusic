@@ -21,6 +21,9 @@ cd "$ROOT/flutter"
 # to subscribe to a DDS-only golden comparator stream, even without goldens.
 # A failing driver/test still fails the job. No filtering/ignoring failures.
 for target in integration_test/android_player_test.dart integration_test/native_playback_test.dart; do
+  # A fresh test process owns one AudioService handler. Never reuse an engine
+  # from the previous target. This is scoped to the explicit test device.
+  "$ADB" -s "$DEVICE" shell am force-stop dev.oleniy.music
   "$FLUTTER_BIN" drive --target="$target" \
     --driver=test_driver/integration_test.dart -d "$DEVICE" --no-dds \
     --no-keep-app-running 2>&1 | tee -a "$LOG/flutter-test.txt"

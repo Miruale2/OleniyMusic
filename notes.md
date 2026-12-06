@@ -1073,3 +1073,11 @@ applicable, and focused source-failure regression independently verifies guard.
   same strict exitcode/logcat capture. Now runs UI/audio AND encrypted2track
   nativegapless tests; verifies real Android updater channel rejects externalAPK
   without launching installer. Old unpublished1.4.2candidate will not be tagged.
+- Preemptive native harness review found audio_service.init is single-use per
+  process (asserted in pinned dependency). Two native playback cases now share
+  one mobile handler and close it at suite teardown, not initialize twice.
+  Test targets explicitly force-stop ONLY dev.oleniy.music on emulator between
+  runs. Flutter's pinned source also uses namespace as pre-build package ID;
+  aligned namespace with existing installed dev.oleniy.music and kept the SAME
+  actual fully-qualified MainActivity. This does NOT change applicationId/key
+  or user data; added manifest/Gradle/source regression. 1.4.2not published yet.
