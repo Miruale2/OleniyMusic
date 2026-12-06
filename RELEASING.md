@@ -7,6 +7,22 @@ Published1.4.1 не перезаписывается. Прогон Android integ
 `--no-dds`; при любом результате сохраняет logcat/Activity exit-info и настоящий
 exitcode. Ошибки native runtime нельзя считать просто «ошибкой CI» без logcat.
 
+Итог: опубликован `android-v1.4.2`,23assets для Android/Windows/Linux/macOS/iOS,
+source`4da4614a0f98d998ed186a2a861e51eef827223bc204b276a33bb8533eb4a1d0`.
+Проверены source/version24/размер/digest каждого пакета;1.4.1assets неизменны.
+Публичный APK82720414байт,
+SHA256`d9bf1202836987f6187813b8c194ab214bde70e7e69b23a013e5f0b51d506baa`,
+копия `Downloads/Oleniy-Music-1.4.2-release.apk` с checksum.
+
+Нативный Android теперь проходит через официальный integrationDriver, без
+зависимости от DDS golden stream. Проверяет UI/аудио, реальный updater-channel
+и отклонение внешнего APK, затем два encrypted native playback теста. Мобильный
+AudioService handler создаётся один раз на suite. Namespace совпадает с прежним
+installed appID; fully-qualified Activity сохранена, данные/подпись не меняются.
+При неуспехе logcat/exit-info доступны7дней как Actions artifact. Нативные
+macOS/Linux проверки также прошли.1.4.1упдейтер на реальном latest1.4.2
+обнаруживает все5пакетов; Androidзагрузка и SHA256проверены без установки.
+
 ## 1.4.1
 
 Версия1.4.1+23 включает updater и подготовку следующего трека. Backend с

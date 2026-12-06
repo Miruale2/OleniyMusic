@@ -1081,3 +1081,38 @@ applicable, and focused source-failure regression independently verifies guard.
   aligned namespace with existing installed dev.oleniy.music and kept the SAME
   actual fully-qualified MainActivity. This does NOT change applicationId/key
   or user data; added manifest/Gradle/source regression. 1.4.2not published yet.
+
+2026-12-06 · Codex ·1.4.2final native validation and immutable release verified.
+- Application source4da4614, releaseversion1.4.2+24. ALL5 exact-source workflows
+  completedSUCCESS: Android47622282022, desktop47622282049, backend47622281998,
+  Apple47622281987, fullFlutter47622282097. Android publishing gate waited for
+  actual verify+android-integration success, no manual bypass/owner publication.
+  Earlier unpublished sources69a/9c were not tagged; obsolete waiting jobs stopped.
+- Android job145995834357 ran officialintegrationDriver for UI/audio and native
+  encrypted2track playback. Both targets report Alltests passed. Actual native
+  updater method channel returned networkstate and rejected outsideAPK before
+  launching installer. No AndroidRuntime FATAL/crash workaround or ignored exit.
+  MPV sequential encrypted transition succeeded on Android, Linux andmacOSCI.
+- Public android-v1.4.2/latest,23assets. Downloaded all5remoteJSONmanifests and
+  verified source4da4614/version1.4.2/build24 and every artifact size+GitHubdigest.
+  Gitref pins exactsource4da,1.4.1's23assetIDs/digests/sizes match oldsnapshot.
+  Newrelease was fully automated; no replacement archives or moved oldtags.
+- Downloaded publicAPK and rechecked ZIP/signature/8mediaicons/manifestchecksum:
+ 82720414bytes,SHAd9bf1202836987f6187813b8c194ab214bde70e7e69b23a013e5f0b51d506baa,
+  same certificate64e6dd07529381caa08d5ac29034a012f635a1e52b0287964bd064c828fdda33.
+  Delivered Downloads/Oleniy-Music-1.4.2-release.apk+.sha256. Older local
+ 1.4.2candidate builds preserved separately, not substituted for CIasset.
+- Ran actual previous1.4.1 AppUpdates source against real latest using anonymous
+  strictTLS: all5platform offers accepted exactURL/size/digest/cert validation.
+  Oldupdater streamed actual newAndroidpackage and SHA256verified it, no installer
+  launched/userdatachanged. One follow-up request timedout on workstationVPN;
+  full repeated probe passed, no timeout/TLS weakening. Logs real-upgrade-*.
+- Repeat VPS read-only HTTPSGafanadashboard andtargets healthy; bot+DBStartedAt/
+  restarts unchanged. No server deployment/databasechanges for1.4.2. Browser
+  sign-in/render rerunPASSED; no secrets exported. Nativephone/Samsung hardware
+  and full interactive installoverexisting1.4.1 not available, not claimed.
+- Final scripts portabletestUTF8 fix for identitytest only, no appsource/tag
+  changed.47previous helpertests+newidentity test=48pass. Dart/Go scans have
+  no known vulnerabilities (govulncheck and111hostedPubpackages/OSV0findings).
+  All evidence ignored under .tools/security-audit/recheck-142/. Reportnotes
+  pushed separately after publication to preserve immutable appsource.

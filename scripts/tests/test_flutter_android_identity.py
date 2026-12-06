@@ -17,5 +17,5 @@ class FlutterAndroidIdentityTests(unittest.TestCase):
         manifest = ET.parse(ROOT / "flutter/android/app/src/main/AndroidManifest.xml")
         name = manifest.find("./application/activity").get(android + "name")
         self.assertEqual(name, "dev.oleniy.oleniy_music.MainActivity")
-        source = (ROOT / "flutter/android/app/src/main/kotlin/dev/oleniy/oleniy_music/MainActivity.kt").read_text()
+        source = (ROOT / "flutter/android/app/src/main/kotlin/dev/oleniy/oleniy_music/MainActivity.kt").read_text(encoding="utf-8")
         self.assertIn("package " + name.rsplit(".", 1)[0], source)
