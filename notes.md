@@ -989,3 +989,9 @@ applicable, and focused source-failure regression independently verifies guard.
   Desktop packaging workflow runs UTF8 release-focused tests; full VPS/profile
   tests remain backendLinuxCI. Workflow-only rebuild can still checkout exact
   application505560a from android-v1.4.1, preserving release source integrity.
+
+- Follow-up actual Windows build/startup succeeded, package helper still read
+  Cyrillic updater source with CP1252. PYTHONUTF8 is now job-wide (not only
+  unittest invocation), and dispatch supports windows-only to leave already
+  published Linux assets immutable. Rebuilt Linux archive nondeterminism was
+  correctly rejected by digest guard; no overwrite occurred.

@@ -12,6 +12,11 @@ on:
       - 'scripts/tests/test_desktop_release.py'
   workflow_dispatch:
     inputs:
+      platform:
+        description: 'Build only the missing platform; never replace published assets'
+        type: choice
+        options: [both, windows-x64, linux-x64]
+        default: both
       source_ref:
         description: 'Application ref to rebuild (empty = workflow ref)'
         type: string
@@ -23,6 +28,8 @@ on:
 
 permissions:
   contents: read
+env:
+  PYTHONUTF8: '1'
 
 concurrency:
   group: desktop-releases
@@ -33,11 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            platform: windows-x64
-          - os: ubuntu-22.04
-            platform: linux-x64
+        include: ${{ fromJSON(inputs.platform == 'windows-x64' && '[{"os":"windows-latest","platform":"windows-x64"}]' || inputs.platform == 'linux-x64' && '[{"os":"ubuntu-22.04","platform":"linux-x64"}]' || '[{"os":"windows-latest","platform":"windows-x64"},{"os":"ubuntu-22.04","platform":"linux-x64"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     defaults:
