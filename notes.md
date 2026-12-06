@@ -995,3 +995,39 @@ applicable, and focused source-failure regression independently verifies guard.
   unittest invocation), and dispatch supports windows-only to leave already
   published Linux assets immutable. Rebuilt Linux archive nondeterminism was
   correctly rejected by digest guard; no overwrite occurred.
+
+2026-12-06 · Codex ·1.4.1 publication completed and verified.
+- Authorised server branch pushed: app/source505560a plus CI-only5ae70af/cd362c0.
+  Tagandroid-v1.4.1 pins505560a, not moved. BackendCI47573791125 success,
+ 403Fluttertests+2environment skips onmacOS; native macOS5tests and Linux2tests
+  PASSED, including real encrypted two-tone playlist automatic next adoption
+  without decoder reopen. Windows compiler+startup smoke and final packaging
+ 47576366311 succeeded with UTF8/windows-only dispatch from fixedworkflow and
+  exact source/tag505560a, no source-identity guard weakened.
+- Androidrelease47573791081 compiled/signed/audited/uploaded artifactsuccess;
+  automatic publish got GitHubintegration403. Retrieved ORIGINALCIartifact,
+  reverified APKsignature/icons/ZIP/version23+signer+manifestSHA/source, created
+  draft/uploaded with authenticated owner CLI, checked remoteassetdigests then
+  published. No signing key changes/locally fabricated CIclaims. Public APK
+ 82720414bytes/SHA256495a440e5d9d707986e3067218c878e71d5421cf3a85c392a3200109545e827f,
+  copied to Downloads/Oleniy-Music-1.4.1-release.apk+checksum. Earlier local
+ 82711779byte build preserved separately. Existing1.4.0assets untouched.
+- Apple build artifacts succeeded but delayed publishcheckout detected branch
+  advancing to CI-onlyfix, correctly refused revision mismatch. Retrieved both
+  original successful macOS/iosCI artifacts47573791157, checked source/digests,
+  appended immutably with owner CLI. Linux initially published from first run;
+  repeat differing archive correctly refused overwrite. Rebuilt only missing
+  Windows using correctedworkflow, then published without replacing Linux.
+- FINAL verified public release470697080/android-v1.4.1, lateststable1.4.1,
+ 23assets (Android,WindowsSetup/ZIP,Linux,macOSDMG/ZIP,unsigneddeviceiOSIPA and
+  checksums/manifests/README). Fetched all5remoteJSONmanifests, all source505560a,
+  every artifactdigest/size matches. Evidence release141-complete.json and
+  platformJSON under ignored .tools/security-audit/monitoring/.
+- Android emulator integration failed BEFORE tests: initial DDS startupfailure,
+  retry getVersion112service disappeared;0tests executed. APK/Android compilation
+  passed, but native Androidruntime/updateinstallation/Samsung NOT verified.
+  No repeated blind reruns or misleading all-greenclaim. Documented limitation.
+- Final read-only servercheck: API/Grafana/Promhealthy/restart0/OOMfalse,
+  MemAvailable879968KiB; bot and DB originalStartedAt/restart0/DBhealthy match
+  pre-monitoringcheckpoint. Monitoring credentials remain owner0600noteonly.
+  No auto-update installation forced; existing1.4.0requires1manualinstall.

@@ -8,6 +8,19 @@ private metrics и Prometheus/Grafana уже развёрнут отдельно
 Release notes: `flutter/UPDATES.md`, `deploy/production/monitoring/README.md`.
 1.4.0 для всех пяти платформ опубликован и остаётся неизменяемым.
 
+1.4.1 опубликован: `https://github.com/Miruale2/OleniyMusic/releases/tag/android-v1.4.1`.
+23assets всех5платформ проверены по manifest/source/digest/size, latest=1.4.1.
+Source приложения505560a; последующие исправления workflow не меняли тег/APK.
+GoCI/403Fluttertests и5native macOS/2native Linux прошли; encrypted two-tone
+native next transition подтверждён обеими desktopплатформами. Android integration
+emulator дважды потерял Dart VM Service до тестов; это НЕ пройденная проверка
+Samsung/физического телефона. CIAPK успешно собран/подписан/проверен.
+
+Public CIAPK:82720414bytes,
+SHA256`495a440e5d9d707986e3067218c878e71d5421cf3a85c392a3200109545e827f`.
+Локальная копия `Downloads/Oleniy-Music-1.4.1-release.apk`; прежний локальный
+build `Oleniy-Music-1.4.1.apk` сохранён отдельно, не подменял опубликованный CIasset.
+
 ## Текущая ветка с Go backend
 
 ### Повторная сборка остальных платформ для уже опубликованного Android
