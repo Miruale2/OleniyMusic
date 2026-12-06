@@ -72,7 +72,9 @@ jobs:
           cache: true
       - name: Validate release helpers and Flutter
         run: |
-          python -m unittest discover -s scripts/tests -v
+          # VPS POSIX-permission tests are covered by backend Linux CI.
+          # Packaging must also work with Windows' native filesystem/encoding.
+          python -X utf8 -m unittest discover -s scripts/tests -p 'test_*release*.py' -v
           cd flutter
           flutter pub get
           flutter analyze --no-fatal-infos

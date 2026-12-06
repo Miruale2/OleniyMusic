@@ -79,8 +79,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     content = json.dumps(dashboard(), ensure_ascii=False, indent=2) + "\n"
     if args.check:
-        if not TARGET.is_file() or TARGET.read_text() != content:
+        if not TARGET.is_file() or TARGET.read_text(encoding="utf-8") != content:
             parser.exit(1, "Monitoring dashboard is missing/stale; regenerate it.\n")
     else:
         TARGET.parent.mkdir(parents=True, exist_ok=True)
-        TARGET.write_text(content)
+        TARGET.write_text(content, encoding="utf-8")

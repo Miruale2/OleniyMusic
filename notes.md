@@ -979,3 +979,13 @@ applicable, and focused source-failure regression independently verifies guard.
 - Runtime Oleniy monitoring already deployed; app DB schema unchanged. Existing
   bot and DB untouched/StartedAt+restarts preserved. Private Grafana admin note
   remains outsideGit. All logs/artifacts under ignored .tools/security-audit/.
+
+2026-12-06 · Codex ·1.4.1Windows CI portability repair.
+- Linux release native encrypted two-tone prefetch/transition test PASSED in
+  run47573791163; Go and ordinary verifyCI also passed. Windows release helper
+  validation exposed CP1252 decoding of Russian dashboardJSON and meaningless
+  POSIX644 assertions on Windows, before compiling app. No application failure.
+- Marked VPS-permission regression POSIX-only, dashboard IO explicitlyUTF8.
+  Desktop packaging workflow runs UTF8 release-focused tests; full VPS/profile
+  tests remain backendLinuxCI. Workflow-only rebuild can still checkout exact
+  application505560a from android-v1.4.1, preserving release source integrity.

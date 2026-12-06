@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import stat
 import tempfile
@@ -73,7 +74,7 @@ class MonitoringProfileTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("dashboard", ROOT / "scripts/generate-monitoring-dashboard.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        document = json.loads((DIRECTORY / "grafana/dashboards/oleniy-overview.json").read_text())
+        document = json.loads((DIRECTORY / "grafana/dashboards/oleniy-overview.json").read_text(encoding="utf-8"))
         self.assertEqual(document, module.dashboard())
         for panel in document["panels"]:
             self.assertEqual(panel["datasource"]["uid"], "oleniy-prometheus")
@@ -81,6 +82,7 @@ class MonitoringProfileTests(unittest.TestCase):
                 for private in ("user_id", "track_id", "email", "password"):
                     self.assertNotIn(private, query["expr"])
 
+    @unittest.skipIf(os.name == "nt", "production bind mount permission semantics require POSIX")
     def test_private_umask_bind_mounts_are_fixed_without_rotating_credentials(self):
         spec = importlib.util.spec_from_file_location("prepare", DIRECTORY / "prepare-files.py")
         module = importlib.util.module_from_spec(spec)
