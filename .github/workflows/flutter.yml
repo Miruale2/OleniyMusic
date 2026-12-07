@@ -50,7 +50,8 @@ jobs:
             platform: windows
             command: flutter build windows --release
             artifact: flutter/build/windows/x64/runner/Release/
-          - os: ubuntu-latest
+          # Same image as desktop-release: newer clang rejects flutter_secure_storage_linux's json.hpp.
+          - os: ubuntu-22.04
             platform: linux
             command: flutter build linux --release
             artifact: flutter/build/linux/x64/release/bundle/
