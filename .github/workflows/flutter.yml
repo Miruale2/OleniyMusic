@@ -50,6 +50,10 @@ jobs:
             platform: windows
             command: flutter build windows --release
             artifact: flutter/build/windows/x64/runner/Release/
+          - os: ubuntu-latest
+            platform: linux
+            command: flutter build linux --release
+            artifact: flutter/build/linux/x64/release/bundle/
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -69,6 +73,12 @@ jobs:
           # The action's default includes the removed legacy SDK "tools".
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358 cmake;3.22.1'
           log-accepted-android-sdk-licenses: false
+      - name: Linux dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
+            libsecret-1-dev libmpv-dev libstdc++-12-dev xvfb dbus-x11 gnome-keyring pulseaudio
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -81,6 +91,14 @@ jobs:
       - run: flutter test integration_test -d macos
         if: matrix.platform == 'macos'
         working-directory: flutter
+      - name: Native playback on Linux
+        if: matrix.platform == 'linux'
+        working-directory: flutter
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=ci_audio
+          pactl set-default-sink ci_audio
+          xvfb-run -a dbus-run-session -- flutter test integration_test/native_playback_test.dart -d linux
       - uses: actions/upload-artifact@v4
         with:
           name: oleniy-${{ matrix.platform }}
