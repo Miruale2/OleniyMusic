@@ -5,6 +5,9 @@ on:
   pull_request:
     paths: ['android/**', 'scripts/check-room-migration.py', '.github/workflows/android-legacy.yml']
   workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
