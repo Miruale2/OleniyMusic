@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart' show Player, PlayerState;
 import 'package:oleniy_music/controller.dart';
 import 'package:oleniy_music/models.dart';
+import 'package:oleniy_music/services/artist_top.dart';
 import 'package:oleniy_music/services/library_store.dart';
 import 'package:oleniy_music/services/playback.dart';
 import 'package:oleniy_music/services/public_catalog.dart';
@@ -64,9 +65,31 @@ class MatchCatalog extends PublicCatalog {
   }
 }
 
+class FailingCatalog extends PublicCatalog {
+  @override
+  Future<CatalogPage> search({String query = '', int offset = 0}) async =>
+      throw StateError('hitmox down');
+}
+
+class FixtureTop extends ArtistTop {
+  FixtureTop({this.fail = false});
+  final bool fail;
+  @override
+  Future<DiscoverySearch> search(String query) async {
+    if (fail) throw const ArtistTopException('deezer down');
+    return const DiscoverySearch(
+      albums: [Album(id: 'deezer:7', title: 'Disc', artist: 'Artist')],
+    );
+  }
+}
+
 class SourcesController extends MusicController {
-  SourcesController(super.store, super.playback, {super.catalog})
-    : super(requireAccount: false);
+  SourcesController(
+    super.store,
+    super.playback, {
+    super.catalog,
+    super.artistTop,
+  }) : super(requireAccount: false);
   @override
   List<Track> get tracks => const [
     Track(
@@ -151,4 +174,28 @@ void main() {
       controller.torrents.dispose();
     },
   );
+  test('one failed search source keeps the other results and reason', () async {
+    for (final deezerFails in [true, false]) {
+      final controller = SourcesController(
+        LibraryStore(Directory('/unused')),
+        FixturePlayback(),
+        catalog: deezerFails ? MatchCatalog() : FailingCatalog(),
+        artistTop: FixtureTop(fail: deezerFails),
+      );
+      await controller.searchCatalog('song');
+      expect(controller.catalogBusy, isFalse);
+      expect(controller.catalogTracks, hasLength(deezerFails ? 1 : 0));
+      expect(controller.discovery.albums, hasLength(deezerFails ? 0 : 1));
+      expect(controller.discoveryError, deezerFails ? 'deezer down' : isNull);
+      expect(
+        controller.catalogError,
+        deezerFails ? isNull : contains('hitmox down'),
+      );
+      controller.api.close();
+      controller.metadata.dispose();
+      controller.artistTop.dispose();
+      controller.catalog.dispose();
+      controller.torrents.dispose();
+    }
+  });
 }

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../controller.dart';
+import '../main.dart' show PlayerBar;
 import '../models.dart';
 import 'artwork.dart';
 
@@ -162,6 +163,8 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       if (album != null) {
         final tracks = album.id.startsWith('library:')
             ? c.localAlbumTracks(album)
+            : album.id.startsWith('deezer:')
+            ? await c.artistTop.albumTracks(album)
             : await c.metadata.albumTracks(album);
         if (!mounted || revision != _revision) return;
         setState(() {
@@ -288,34 +291,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       ),
       bottomNavigationBar: c.current == null
           ? null
-          : SafeArea(
-              top: false,
-              child: Material(
-                color: Theme.of(context).colorScheme.surfaceContainerHigh,
-                child: ListTile(
-                  leading: Artwork(track: c.displayTrack(c.current!), size: 40),
-                  title: Text(
-                    c.current!.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    c.current!.artist,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: StreamBuilder<bool>(
-                    stream: c.playback.player.stream.playing,
-                    initialData: c.playback.player.state.playing,
-                    builder: (_, state) => IconButton(
-                      tooltip: state.data! ? 'Пауза' : 'Продолжить',
-                      onPressed: () => c.playback.toggle(),
-                      icon: Icon(state.data! ? Icons.pause : Icons.play_arrow),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+          : SafeArea(top: false, child: PlayerBar(controller: c)),
       body: CustomScrollView(
         slivers: [
           SliverPadding(

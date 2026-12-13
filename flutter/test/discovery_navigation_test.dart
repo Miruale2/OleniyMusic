@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:media_kit/media_kit.dart'
+    show Player, PlayerState, PlayerStream;
+import 'package:oleniy_music/main.dart' show PlayerBar;
 import 'package:oleniy_music/controller.dart';
 import 'package:oleniy_music/models.dart';
 import 'package:oleniy_music/services/artist_top.dart';
@@ -12,6 +15,33 @@ import 'package:oleniy_music/services/public_catalog.dart';
 import 'package:oleniy_music/widgets/discovery_page.dart';
 
 class NoPlayback implements Playback {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class IdleStream implements PlayerStream {
+  @override
+  Stream<bool> get playing => const Stream.empty();
+  @override
+  Stream<Duration> get duration => const Stream.empty();
+  @override
+  Stream<Duration> get position => const Stream.empty();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class IdlePlayer implements Player {
+  @override
+  final PlayerState state = const PlayerState(duration: Duration(minutes: 3));
+  @override
+  final PlayerStream stream = IdleStream();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class IdlePlayback implements Playback {
+  @override
+  final Player player = IdlePlayer();
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -82,6 +112,42 @@ class FixtureCatalog extends PublicCatalog {
 }
 
 void main() {
+  testWidgets('player bar on the artist page stays a bar', (tester) async {
+    final top = FixtureTop();
+    final metadata = FixtureMetadata();
+    final catalog = FixtureCatalog();
+    final controller =
+        MusicController(
+            LibraryStore(Directory('/unused')),
+            IdlePlayback(),
+            artistTop: top,
+            metadata: metadata,
+            catalog: catalog,
+            requireAccount: false,
+          )
+          ..current = const Track(
+            id: 'now',
+            title: 'Now',
+            artist: 'Fixture Artist',
+            source: '',
+          );
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DiscoveryPage(controller: controller, artist: 'Fixture Artist'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(PlayerBar)).height, lessThan(120));
+      expect(find.text('Популярные песни'), findsOneWidget);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      top.dispose();
+      metadata.dispose();
+      catalog.dispose();
+    }
+  });
+
   testWidgets('artist page retains top order and opens the album track list', (
     tester,
   ) async {

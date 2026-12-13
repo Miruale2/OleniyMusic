@@ -1124,3 +1124,13 @@ applicable, and focused source-failure regression independently verifies guard.
   libgcc_s.so.1. LD_DEBUG=bindings on the patched local install shows libluajit
   binding _Unwind_RaiseException to libgcc_s. Crash not reproduced on demand;
   no new release packaged.
+
+## 2026-12-13 — Sectioned search and artist page player (Claude Sonnet 5.5, sonnet-coder)
+- Catalog search shows Deezer artists, tracks and albums plus Hitmox results;
+  each source keeps its own error. sonnet-coder reviewed and tested the main
+  session's implementation. Artist/album pages use the shared PlayerBar; it no
+  longer stretches to the screen height (widget test: 600px before, under 120 after).
+- `flutter analyze --no-fatal-infos` no errors/warnings, `flutter test` 410 passed,
+  2 skipped. Linux release built on Arch with
+  CXXFLAGS=-Wno-deprecated-literal-operator and installed locally; user screenshots
+  showed the search page. Last player bar fix not checked in a live window.

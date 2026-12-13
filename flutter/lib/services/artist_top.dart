@@ -5,6 +5,20 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../models.dart';
+import 'public_catalog.dart' show CatalogArtist;
+
+/// Catalog cards for the search screen. Audio is resolved elsewhere.
+class DiscoverySearch {
+  final List<Track> tracks;
+  final List<CatalogArtist> artists;
+  final List<Album> albums;
+
+  const DiscoverySearch({
+    this.tracks = const [],
+    this.artists = const [],
+    this.albums = const [],
+  });
+}
 
 class ArtistTopException implements Exception {
   final String message;
@@ -14,7 +28,7 @@ class ArtistTopException implements Exception {
   String toString() => message;
 }
 
-/// Discovery metadata from Deezer's public artist /top endpoint. Its response
+/// Discovery metadata from Deezer's public search and artist endpoints. Response
 /// order is the provider's top order, not a local sort of the numeric rank field.
 /// No preview URL is used as a playable source or requested by this service.
 class ArtistTop {
@@ -83,6 +97,118 @@ class ArtistTop {
     }
   }
 
+  Future<DiscoverySearch> search(String query) async {
+    _checkOpen();
+    query = query.replaceAll(RegExp(r'[\s\u00a0]+'), ' ').trim();
+    if (query.length > 200) query = query.substring(0, 200);
+    if (query.isEmpty) return const DiscoverySearch();
+    final songRows = await _data('/search', {'q': query, 'limit': '25'});
+    final artistRows = await _data('/search/artist', {
+      'q': query,
+      'limit': '10',
+    });
+    final albumRows = await _data('/search/album', {'q': query, 'limit': '18'});
+    final artists = <String, CatalogArtist>{};
+    for (final row in artistRows.take(10).whereType<Map<String, dynamic>>()) {
+      final id = _id(row['id']);
+      final name = _text(row['name']);
+      if (id == null || row['type'] != 'artist' || name.isEmpty) continue;
+      artists.putIfAbsent(
+        id,
+        () => CatalogArtist(
+          id: id,
+          name: name,
+          artwork: _artwork(row['picture_xl']),
+        ),
+      );
+    }
+    final albums = <String, Album>{};
+    for (final row in albumRows.take(18).whereType<Map<String, dynamic>>()) {
+      final id = _id(row['id']);
+      final title = _text(row['title']);
+      final credit = row['artist'];
+      final artist = credit is Map<String, dynamic>
+          ? _text(credit['name'])
+          : '';
+      if (id == null ||
+          row['type'] != 'album' ||
+          title.isEmpty ||
+          artist.isEmpty) {
+        continue;
+      }
+      albums.putIfAbsent(
+        id,
+        () => Album(
+          id: 'deezer:$id',
+          title: title,
+          artist: artist,
+          artwork: _artwork(row['cover_xl']),
+        ),
+      );
+    }
+    return DiscoverySearch(
+      tracks: _tracks(songRows.take(25)),
+      artists: List.unmodifiable(artists.values),
+      albums: List.unmodifiable(albums.values),
+    );
+  }
+
+  /// Tracks of an album found by [search], in Deezer's disc order.
+  Future<List<Track>> albumTracks(Album album) async {
+    _checkOpen();
+    final id = album.id.startsWith('deezer:')
+        ? _id(album.id.substring('deezer:'.length))
+        : null;
+    if (id == null) return const [];
+    final rows = await _data('/album/$id/tracks', {'limit': '200'});
+    return _tracks(rows.take(200), album: album);
+  }
+
+  static List<Track> _tracks(Iterable<dynamic> rows, {Album? album}) {
+    final tracks = <String, Track>{};
+    for (final row in rows.whereType<Map<String, dynamic>>()) {
+      final track = _track(row, album: album);
+      if (track != null) tracks.putIfAbsent(track.id, () => track);
+    }
+    return List.unmodifiable(tracks.values);
+  }
+
+  static Track? _track(Map<String, dynamic> row, {Album? album}) {
+    final trackId = _id(row['id']);
+    final credit = row['artist'];
+    // Album track rows carry no album object of their own.
+    final rowAlbum = row['album'];
+    if (trackId == null ||
+        row['type'] != 'track' ||
+        credit is! Map<String, dynamic> ||
+        _text(row['title']).isEmpty ||
+        _text(credit['name']).isEmpty) {
+      return null;
+    }
+    final duration = row['duration'];
+    return Track(
+      id: 'deezer:$trackId',
+      title: _text(row['title']),
+      artist: _text(credit['name']),
+      album:
+          album?.title ??
+          (rowAlbum is Map<String, dynamic> ? _text(rowAlbum['title']) : ''),
+      artwork:
+          album?.artwork ??
+          (rowAlbum is Map<String, dynamic>
+              ? _artwork(rowAlbum['cover_xl'])
+              : null),
+      durationMs: duration is int && duration >= 0 && duration <= 604800
+          ? duration * 1000
+          : 0,
+      source: '',
+      kind: 'discovery',
+      // Deezer ids must not be interpreted as Hitmox or Apple identities.
+      artistId: '',
+      albumId: album?.id ?? '',
+    );
+  }
+
   Future<List<Track>> _load(String artist, String key) async {
     final search = await _data('/search/artist', {'q': artist, 'limit': '25'});
     String? id;
@@ -97,47 +223,18 @@ class ArtistTop {
     final rows = await _data('/artist/$id/top', {'limit': '100'});
     final tracks = <String, Track>{};
     for (final row in rows.take(100).whereType<Map<String, dynamic>>()) {
-      final trackId = _id(row['id']);
-      final credit = row['artist'];
-      final album = row['album'];
-      if (trackId == null ||
-          row['type'] != 'track' ||
-          credit is! Map<String, dynamic> ||
-          _text(row['title']).isEmpty ||
-          _text(credit['name']).isEmpty) {
-        continue;
-      }
+      final track = _track(row);
+      if (track == null) continue;
       // Top includes collaborations where the requested artist is a contributor
       // rather than the primary artist. Preserve those and their primary credit.
       final contributors = row['contributors'];
       final credited =
-          _id(credit['id']) == id ||
+          _id((row['artist'] as Map)['id']) == id ||
           (contributors is List &&
               contributors.whereType<Map<String, dynamic>>().any(
                 (person) => _id(person['id']) == id,
               ));
-      if (!credited) continue;
-      final duration = row['duration'];
-      tracks.putIfAbsent(
-        trackId,
-        () => Track(
-          id: 'deezer:$trackId',
-          title: _text(row['title']),
-          artist: _text(credit['name']),
-          album: album is Map<String, dynamic> ? _text(album['title']) : '',
-          artwork: album is Map<String, dynamic>
-              ? _artwork(album['cover_xl'])
-              : null,
-          durationMs: duration is int && duration >= 0 && duration <= 604800
-              ? duration * 1000
-              : 0,
-          source: '',
-          kind: 'discovery',
-          // Deezer ids must not be interpreted as Hitmox or Apple identities.
-          artistId: '',
-          albumId: '',
-        ),
-      );
+      if (credited) tracks.putIfAbsent(track.id, () => track);
     }
     return List<Track>.unmodifiable(tracks.values);
   }

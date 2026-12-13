@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:oleniy_music/models.dart';
 import 'package:oleniy_music/services/artist_top.dart';
 
 Map<String, dynamic> artistRow({Object? id = 42, String name = 'Name'}) => {
@@ -46,6 +47,56 @@ ArtistTop topWithRows(List<Object?> rows, {String name = 'Name'}) => ArtistTop(
 );
 
 void main() {
+  test('search builds cards and album tracks inherit the album', () async {
+    const art = 'https://cdn-images.dzcdn.net/images/a/1000.jpg';
+    final top = ArtistTop(
+      requestInterval: Duration.zero,
+      client: MockClient((r) async {
+        final row = songRow();
+        return jsonResponse({
+          'data': switch (r.url.path) {
+            '/search' => [row, row, songRow(id: 'x')],
+            '/search/artist' => [
+              {...artistRow(), 'picture_xl': 'https://evil.test/a.jpg'},
+            ],
+            '/search/album' => [
+              {
+                'type': 'album',
+                'id': 7,
+                'title': 'Disc',
+                'cover_xl': art,
+                'artist': {'name': 'Name'},
+              },
+            ],
+            '/album/7/tracks' => [row..remove('album')],
+            _ => [],
+          },
+        });
+      }),
+    );
+    final found = await top.search('  name ');
+    expect(found.tracks.map((t) => t.id), ['deezer:123']);
+    expect(found.artists.single.name, 'Name');
+    expect(found.artists.single.artwork, isNull);
+    final album = found.albums.single;
+    expect(album.id, 'deezer:7');
+    final track = (await top.albumTracks(album)).single;
+    expect(
+      (track.album, track.albumId, track.artwork),
+      ('Disc', 'deezer:7', art),
+    );
+    expect(
+      await top.albumTracks(const Album(id: '7', title: '', artist: '')),
+      isEmpty,
+    );
+  });
+  test('search surfaces an HTTP failure', () async {
+    final top = ArtistTop(
+      requestInterval: Duration.zero,
+      client: MockClient((r) async => http.Response('', 503)),
+    );
+    await expectLater(top.search('a'), throwsA(isA<ArtistTopException>()));
+  });
   test(
     'exact normalized lookup uses fixed HTTPS top and preserves endpoint ranking',
     () async {

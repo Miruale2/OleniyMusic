@@ -127,6 +127,9 @@ class MusicController extends ChangeNotifier {
   final List<Track> queue = [];
   List<Track> catalogTracks = [];
   List<CatalogArtist> catalogArtists = [];
+  DiscoverySearch discovery = const DiscoverySearch();
+  String? discoveryError;
+  String? catalogError;
   List<Map<String, dynamic>> jobs = [];
   Track? current;
   String? playbackError;
@@ -832,6 +835,18 @@ class MusicController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _searchDiscovery(String query, int revision) async {
+    try {
+      final found = await artistTop.search(query);
+      if (revision != _catalogRevision) return;
+      discovery = found;
+    } catch (e) {
+      if (revision != _catalogRevision) return;
+      discoveryError = e.toString();
+    }
+    notifyListeners();
+  }
+
   Future<void> searchCatalog(String query, {bool more = false}) async {
     if (!online) {
       report(StateError('Офлайн: доступны только скачанные треки'));
@@ -840,13 +855,19 @@ class MusicController extends ChangeNotifier {
     if (more && (catalogBusy || catalogNextOffset == null)) return;
     final revision = ++_catalogRevision;
     catalogBusy = true;
+    catalogError = null;
     if (!more) {
       catalogQuery = query;
       catalogTracks = [];
       catalogArtists = [];
       catalogNextOffset = null;
+      discovery = const DiscoverySearch();
+      discoveryError = null;
     }
     notifyListeners();
+    final cards = !more && query.trim().isNotEmpty
+        ? _searchDiscovery(query, revision)
+        : null;
     try {
       final page = await catalog.search(
         query: catalogQuery,
@@ -861,10 +882,13 @@ class MusicController extends ChangeNotifier {
       catalogArtists = page.artists;
     } catch (e) {
       if (revision == _catalogRevision) {
+        catalogError = e.toString();
         report(e);
         if (requireAccount) unawaited(checkConnection());
       }
     } finally {
+      if (revision == _catalogRevision) notifyListeners();
+      await cards;
       if (revision == _catalogRevision) {
         catalogBusy = false;
         notifyListeners();
@@ -1750,6 +1774,7 @@ class MusicController extends ChangeNotifier {
 
   Future<void> download(Track track) => run(() async {
     if (!online) throw StateError('Офлайн: скачивание недоступно');
+    if (track.kind == 'discovery') track = await resolveDiscovery(track);
     if (track.kind == 'demo' || track.localPath != null) return;
     if (track.status != 'ready') {
       throw StateError('Трек ещё обрабатывается на сервере');

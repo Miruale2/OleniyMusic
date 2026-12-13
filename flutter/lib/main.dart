@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'app_theme.dart';
 import 'controller.dart';
 import 'models.dart';
+import 'services/public_catalog.dart' show CatalogArtist;
 import 'widgets/account_dialog.dart';
 import 'widgets/account_boundary.dart';
 import 'widgets/app_update_scope.dart';
@@ -178,6 +179,7 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
   final search = TextEditingController();
   Playlist? selectedPlaylist;
   bool showAlbums = false;
+  int searchKind = 0;
   Timer? debounce;
   static const labels = [
     'Главная',
@@ -530,7 +532,7 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
                             decoration: InputDecoration(
                               prefixIcon: const Icon(Icons.search),
                               hintText: page == 1
-                                  ? 'Трек или исполнитель в онлайн-каталоге'
+                                  ? 'Трек, исполнитель или альбом'
                                   : 'Поиск в библиотеке',
                               suffixIcon: search.text.isEmpty
                                   ? null
@@ -611,82 +613,155 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
               .toList();
   }
 
+  Widget catalogPage(double inset) {
+    final searching = c.catalogQuery.trim().isNotEmpty;
+    final found = c.discovery;
+    // The chips are hidden without a query, so the chosen one must not apply.
+    final selected = searching ? searchKind : 0;
+    bool show(int kind) => selected == 0 || selected == kind;
+    Widget section(Widget child) => SliverPadding(
+      padding: EdgeInsets.symmetric(horizontal: inset, vertical: 8),
+      sliver: SliverToBoxAdapter(child: child),
+    );
+    Widget heading(String text) =>
+        section(Text(text, style: Theme.of(context).textTheme.titleLarge));
+    final nothingFound =
+        !c.catalogBusy &&
+        c.catalogError == null &&
+        c.discoveryError == null &&
+        (!show(1) || found.tracks.isEmpty && c.catalogTracks.isEmpty) &&
+        (!show(2) || found.artists.isEmpty) &&
+        (!show(3) || found.albums.isEmpty);
+    return CustomScrollView(
+      slivers: [
+        section(
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  searching ? 'Результаты поиска' : 'Онлайн-каталог · Hitmox',
+                ),
+              ),
+              IconButton(
+                tooltip: 'Обновить',
+                onPressed: c.catalogBusy ? null : () => c.searchCatalog(filter),
+                icon: const Icon(Icons.refresh),
+              ),
+            ],
+          ),
+        ),
+        if (searching)
+          section(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (kind, label) in const [
+                  'Всё',
+                  'Треки',
+                  'Исполнители',
+                  'Альбомы',
+                ].indexed)
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: searchKind == kind,
+                    onSelected: (_) => setState(() => searchKind = kind),
+                  ),
+              ],
+            ),
+          ),
+        if (c.catalogBusy) section(const LinearProgressIndicator()),
+        if (c.discoveryError != null) section(Text(c.discoveryError!)),
+        if (c.catalogError != null) section(Text(c.catalogError!)),
+        if (show(2) && found.artists.isNotEmpty) ...[
+          heading('Исполнители'),
+          section(
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                for (final artist in found.artists) artistCard(artist),
+              ],
+            ),
+          ),
+        ],
+        if (show(1) && found.tracks.isNotEmpty) ...[
+          heading('Треки'),
+          trackSliver(found.tracks, inset),
+        ],
+        if (show(3) && found.albums.isNotEmpty) ...[
+          heading('Альбомы'),
+          section(AlbumGrid(albums: found.albums, controller: c)),
+        ],
+        if (nothingFound)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: empty(
+              Icons.search_off,
+              'Ничего не найдено',
+              'Измените запрос или обновите каталог',
+            ),
+          ),
+        if (show(1) && c.catalogTracks.isNotEmpty) ...[
+          if (searching) heading('Ещё на Hitmox'),
+          trackSliver(c.catalogTracks, inset),
+          if (!c.catalogBusy && c.catalogNextOffset != null)
+            section(
+              Center(
+                child: OutlinedButton(
+                  onPressed: () => c.searchCatalog(c.catalogQuery, more: true),
+                  child: const Text('Загрузить ещё'),
+                ),
+              ),
+            ),
+        ],
+        const SliverToBoxAdapter(child: SizedBox(height: 24)),
+      ],
+    );
+  }
+
+  Widget artistCard(CatalogArtist artist) => SizedBox(
+    width: 112,
+    child: InkWell(
+      borderRadius: BorderRadius.circular(12),
+      // The Deezer id is not a Hitmox id, so only the name is passed on.
+      onTap: () => openArtist(context, c, artist.name),
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: Column(
+          children: [
+            ClipOval(
+              child: Artwork(
+                track: Track(
+                  id: 'artist-cover:${artist.id}',
+                  title: artist.name,
+                  artist: artist.name,
+                  source: '',
+                  kind: 'album',
+                  artwork: artist.artwork,
+                ),
+                size: 96,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              artist.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
   Widget pageBody(bool wide) {
     final inset = wide ? 32.0 : 20.0;
     if (page == 0) return home(inset);
     if (page == 4) return statistics(inset);
     if (page == 5) return settings(inset);
-    if (page == 1) {
-      return CustomScrollView(
-        slivers: [
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(inset, 12, inset, 12),
-            sliver: SliverToBoxAdapter(
-              child: Row(
-                children: [
-                  const Expanded(child: Text('Онлайн-каталог · Hitmox')),
-                  IconButton(
-                    tooltip: 'Обновить',
-                    onPressed: c.catalogBusy
-                        ? null
-                        : () => c.searchCatalog(filter),
-                    icon: const Icon(Icons.refresh),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (c.catalogArtists.isNotEmpty)
-            SliverPadding(
-              padding: EdgeInsets.symmetric(horizontal: inset, vertical: 8),
-              sliver: SliverToBoxAdapter(
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final artist in c.catalogArtists)
-                      ActionChip(
-                        avatar: const Icon(Icons.person_outline, size: 18),
-                        label: Text(artist.name),
-                        onPressed: () =>
-                            openArtist(context, c, artist.name, id: artist.id),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          if (c.catalogBusy && c.catalogTracks.isEmpty)
-            const SliverFillRemaining(
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (c.catalogTracks.isEmpty)
-            SliverFillRemaining(
-              child: empty(
-                Icons.search_off,
-                'Ничего не найдено',
-                'Измените запрос или обновите каталог',
-              ),
-            )
-          else
-            trackSliver(c.catalogTracks, inset),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Center(
-                child: c.catalogBusy
-                    ? const CircularProgressIndicator()
-                    : c.catalogNextOffset == null
-                    ? const SizedBox.shrink()
-                    : OutlinedButton(
-                        onPressed: () => c.searchCatalog(filter, more: true),
-                        child: const Text('Загрузить ещё'),
-                      ),
-              ),
-            ),
-          ),
-        ],
-      );
-    }
+    if (page == 1) return catalogPage(inset);
     if (page == 2 && showAlbums) {
       final albums = c.libraryAlbums
           .where(
@@ -938,7 +1013,7 @@ class _MusicShellState extends State<MusicShell> with WidgetsBindingObserver {
                     child: Text('Добавить в плейлист'),
                   ),
                   if (track.localPath == null &&
-                      ['hitmox', 'server'].contains(track.kind))
+                      ['hitmox', 'server', 'discovery'].contains(track.kind))
                     const PopupMenuItem(
                       value: 'download',
                       child: Text('Скачать для офлайн'),
@@ -1880,6 +1955,20 @@ class PlayerBar extends StatelessWidget {
     if (expanded) {
       return Column(children: [timeline, const SizedBox(height: 8), controls]);
     }
+    // A Slider fills any bounded height, so the bar must not inherit one.
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [bar(context, track, wide, timeline, controls)],
+    );
+  }
+
+  Widget bar(
+    BuildContext context,
+    Track track,
+    bool wide,
+    Widget timeline,
+    Widget controls,
+  ) {
     return Material(
       color: Theme.of(context).colorScheme.surfaceContainerHigh,
       child: Padding(
