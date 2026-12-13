@@ -7,7 +7,7 @@ bearer-file обязателен. Без переменной listener не со
 IDs и URL/query. Профиль/лимиты/rollback:
 `../deploy/production/monitoring/README.md`.
 
-Сервер совместим с существующими Flutter- и Android-клиентами: маршруты `/api/auth`,
+Сервер совместим с Flutter-клиентом и уже установленными сборками прежнего Kotlin-клиента: маршруты `/api/auth`,
 `/api/catalog`, `/api/upload`, `/api/stream`, поля JSON, Opus и Range-запросы сохранены.
 Старые клиенты сохраняют совместимость. Прежние scrypt-пароли проверяются и
 обновляются до Argon2id после входа; SHA-256 сессии, идентификаторы треков и

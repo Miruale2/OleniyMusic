@@ -1134,3 +1134,13 @@ applicable, and focused source-failure regression independently verifies guard.
   2 skipped. Linux release built on Arch with
   CXXFLAGS=-Wno-deprecated-literal-operator and installed locally; user screenshots
   showed the search page. Last player bar fix not checked in a live window.
+
+## 2026-12-13 — Structure cleanup (sonnet-coder agents, reviewed by Claude Sonnet 5.5)
+- main.dart/controller.dart split into screens/ and controller/ parts; PlayerBar in
+  widgets/; artist_top renamed to deezer; version text from AppUpdates.
+- Release workflows trigger on main; published desktop platforms are skipped.
+- Legacy Kotlin client, its CI and scripts removed; hitmox fixtures moved to
+  flutter/test/fixtures.
+- Read-only review agent: no serious findings. Checked: 411 Flutter tests (2
+  skipped), 49 script tests, analyze without errors/warnings, Linux release build.
+  Not checked: GitHub Actions runs, live UI, other platform builds.

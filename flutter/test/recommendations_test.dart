@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:oleniy_music/models.dart';
-import 'package:oleniy_music/services/artist_top.dart';
+import 'package:oleniy_music/services/deezer.dart';
 import 'package:oleniy_music/services/recommendations.dart';
 
 Track local(
@@ -67,7 +67,7 @@ class StreamClient extends http.BaseClient {
   }
 }
 
-class InjectedTop extends ArtistTop {
+class InjectedTop extends Deezer {
   final bool fail;
   final List<Track>? tracks;
   final calls = <String>[];
@@ -76,7 +76,7 @@ class InjectedTop extends ArtistTop {
   @override
   Future<List<Track>> songs(String artist) async {
     calls.add(artist);
-    if (fail) throw const ArtistTopException('offline');
+    if (fail) throw const DeezerException('offline');
     return tracks ??
         [
           Track(
@@ -152,7 +152,7 @@ void main() {
     final top = InjectedTop();
     addTearDown(top.dispose);
     final service = Recommendations(
-      artistTop: top,
+      deezer: top,
       client: MockClient((r) async {
         paths.add(r.url.path);
         switch (r.url.path) {
@@ -321,7 +321,7 @@ void main() {
     );
     addTearDown(top.dispose);
     final service = Recommendations(
-      artistTop: top,
+      deezer: top,
       client: MockClient((r) async => jsonRows([])),
     );
     addTearDown(service.dispose);
@@ -1117,7 +1117,7 @@ void main() {
             200,
           ),
         );
-        final service = Recommendations(artistTop: top, client: client);
+        final service = Recommendations(deezer: top, client: client);
         final tracks = await service.wave(
           library: [],
           listened: {},

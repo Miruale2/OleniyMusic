@@ -7,7 +7,7 @@ import 'package:media_kit/media_kit.dart'
 import 'package:oleniy_music/main.dart' show PlayerBar;
 import 'package:oleniy_music/controller.dart';
 import 'package:oleniy_music/models.dart';
-import 'package:oleniy_music/services/artist_top.dart';
+import 'package:oleniy_music/services/deezer.dart';
 import 'package:oleniy_music/services/library_store.dart';
 import 'package:oleniy_music/services/music_metadata.dart';
 import 'package:oleniy_music/services/playback.dart';
@@ -46,12 +46,12 @@ class IdlePlayback implements Playback {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class FixtureTop extends ArtistTop {
+class FixtureTop extends Deezer {
   FixtureTop({this.available = true});
   final bool available;
   @override
   Future<List<Track>> songs(String artist) async {
-    if (!available) throw const ArtistTopException('Unavailable');
+    if (!available) throw const DeezerException('Unavailable');
     return const [
       Track(
         id: 'rank-1',
@@ -120,7 +120,7 @@ void main() {
         MusicController(
             LibraryStore(Directory('/unused')),
             IdlePlayback(),
-            artistTop: top,
+            deezer: top,
             metadata: metadata,
             catalog: catalog,
             requireAccount: false,
@@ -157,7 +157,7 @@ void main() {
     final controller = MusicController(
       LibraryStore(Directory('/unused')),
       NoPlayback(),
-      artistTop: top,
+      deezer: top,
       metadata: metadata,
       catalog: catalog,
       requireAccount: false,
@@ -210,7 +210,7 @@ void main() {
       final controller = MusicController(
         LibraryStore(Directory('/unused')),
         NoPlayback(),
-        artistTop: top,
+        deezer: top,
         metadata: metadata,
         catalog: catalog,
         requireAccount: false,

@@ -4,7 +4,6 @@
 .venv
 data
 dist
-android
 **/__pycache__
 **/.pytest_cache
 

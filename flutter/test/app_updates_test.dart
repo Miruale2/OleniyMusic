@@ -40,6 +40,14 @@ Map<String, dynamic> release({List<Map<String, dynamic>>? assets}) => {
 };
 
 void main() {
+  test('currentVersion matches pubspec.yaml', () {
+    final declared = RegExp(
+      r'^version:\s*([^+\s]+)',
+      multiLine: true,
+    ).firstMatch(File('pubspec.yaml').readAsStringSync())!.group(1);
+    expect(AppUpdates.currentVersion, declared);
+  });
+
   test(
     'offers exact signed Android manifest and sends no account credentials',
     () async {

@@ -69,7 +69,7 @@ void disposePublic(MusicController c) {
   c.api.close();
   c.catalog.dispose();
   c.metadata.dispose();
-  c.artistTop.dispose();
+  c.deezer.dispose();
   c.torrents.dispose();
   c.recommendations.dispose();
 }

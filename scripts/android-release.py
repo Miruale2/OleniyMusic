@@ -20,7 +20,7 @@ def metadata(root=ROOT, ref=None):
     version, code = match.groups()
     if int(code) > 2100000000:
         raise ValueError("versionCode exceeds Android's maximum")
-    # The Go/server branch does not include the older client's in-app updater.
+    # Sources without the in-app updater are still releasable (older revisions).
     # pubspec remains canonical; validate the duplicate version only if present.
     updates_path = root / "flutter/lib/services/app_updates.dart"
     if updates_path.is_file():

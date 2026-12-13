@@ -36,3 +36,15 @@ class ReleaseWorkflowTests(unittest.TestCase):
                     self.assertIn("inputs.source_ref", checkout["with"]["ref"])
                     revision = next(s for s in steps if s.get("name") == "Verify source revision")
                     self.assertIn("inputs.source_sha", revision["env"]["EXPECTED_SHA"])
+
+    def test_published_platforms_are_not_rebuilt(self):
+        root = Path(__file__).resolve().parents[2]
+        for platform in ("apple", "desktop"):
+            with self.subTest(platform=platform):
+                workflow = yaml.safe_load(
+                    (root / f".github/workflows/{platform}-release.yml").read_text()
+                )
+                steps = workflow["jobs"]["build"]["steps"]
+                check = next(i for i, s in enumerate(steps) if s.get("id") == "existing")
+                for step in steps[check + 1:]:
+                    self.assertIn("steps.existing.outputs.build == 'true'", step.get("if", ""), step)

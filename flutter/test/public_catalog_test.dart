@@ -8,9 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:oleniy_music/models.dart';
 import 'package:oleniy_music/services/public_catalog.dart';
 
-// Reuse the tracked Kotlin fixtures. Flutter tests run from flutter/; no
-// developer-specific paths or temporary files are required.
-const fixtures = '../android/app/src/test/resources/hitmox';
+// Recorded live pages. Flutter tests run from flutter/.
+const fixtures = 'test/fixtures/hitmox';
 String fixture(String name) => File('$fixtures/$name.html').readAsStringSync();
 Track track({
   String source = '${PublicCatalog.virtualOrigin}/track/81423717',

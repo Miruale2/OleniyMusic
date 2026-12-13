@@ -1,9 +1,9 @@
 name: Go backend
 on:
   push:
-    paths: ['backend/**', 'compose.yaml', 'k8s/**', 'gateway/**', 'scripts/**', 'deploy/production/compose.monitoring.yaml', 'deploy/production/monitoring/**', 'android/app/src/main/AndroidManifest.xml', '.github/workflows/backend.yml']
+    paths: ['backend/**', 'compose.yaml', 'k8s/**', 'gateway/**', 'scripts/**', 'deploy/production/compose.monitoring.yaml', 'deploy/production/monitoring/**', '.github/workflows/backend.yml']
   pull_request:
-    paths: ['backend/**', 'compose.yaml', 'k8s/**', 'gateway/**', 'scripts/**', 'deploy/production/compose.monitoring.yaml', 'deploy/production/monitoring/**', 'android/app/src/main/AndroidManifest.xml', '.github/workflows/backend.yml']
+    paths: ['backend/**', 'compose.yaml', 'k8s/**', 'gateway/**', 'scripts/**', 'deploy/production/compose.monitoring.yaml', 'deploy/production/monitoring/**', '.github/workflows/backend.yml']
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

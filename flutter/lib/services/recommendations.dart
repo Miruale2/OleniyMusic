@@ -6,7 +6,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../models.dart';
-import 'artist_top.dart';
+import 'deezer.dart';
 
 /// Personal discovery metadata, never preview audio. The caller supplies only
 /// the current account's library and resolves discovery tracks to full audio.
@@ -16,7 +16,7 @@ class Recommendations {
   static const _timeout = Duration(seconds: 8);
   static const _positiveTtl = Duration(hours: 1);
   static const _negativeTtl = Duration(minutes: 2);
-  final ArtistTop? _artistTop;
+  final Deezer? _deezer;
   final http.Client _client;
   final bool _ownsClient;
   final _cache = <Uri, _CachedRows>{};
@@ -27,8 +27,8 @@ class Recommendations {
   int _active = 0;
   bool _disposed = false;
 
-  Recommendations({ArtistTop? artistTop, http.Client? client})
-    : _artistTop = artistTop,
+  Recommendations({Deezer? deezer, http.Client? client})
+    : _deezer = deezer,
       _client = client ?? http.Client(),
       _ownsClient = client == null;
 
@@ -258,8 +258,8 @@ class Recommendations {
       if (excludedArtists.contains(artistKey(taste.name))) return;
       try {
         List<Track> top;
-        if (_artistTop != null) {
-          top = await _inSlot(() => _artistTop.songs(taste.name));
+        if (_deezer != null) {
+          top = await _inSlot(() => _deezer.songs(taste.name));
           // Injected metadata still cannot smuggle playable previews into wave.
           top = top
               .where(
@@ -522,7 +522,7 @@ class Recommendations {
     if (_disposed) throw StateError('Recommendations disposed');
   }
 
-  /// Injected HTTP clients and ArtistTop services remain owned by their caller.
+  /// Injected HTTP clients and Deezer services remain owned by their caller.
   void dispose() {
     if (_disposed) return;
     _disposed = true;

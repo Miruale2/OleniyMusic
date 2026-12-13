@@ -63,7 +63,7 @@ Workflow берётся из исправленной текущей ветки,
 тестами явно устанавливается PyYAML6.0.4; Apple/Desktop фиксируют Python3.12.
 
 Workflow перенесены из `penis` без слияния старой клиентской ветки.
-Автосборки запускаются для `feat/server-roles-recommendations`, тегов
+Автосборки запускаются для `main`, тегов
 `android-v*` и вручную. Для1.4.0 ожидается тег `android-v1.4.0`, versionCode22.
 Токены/ключи не включаются в Git; Android использует существующие signing secrets
 и проверяет прежний SHA-256 сертификата, новый CI debug key не публикуется.
@@ -93,7 +93,7 @@ Last.fm HetRec 2011, сохраняет `.npz` веса/словарь/метр�
 ## Windows и Linux
 
 `.github/workflows/desktop-release.yml` собирает Windows x64 на Windows
-runner и Linux x64 на Ubuntu 22.04 после push в текущую серверную ветку и вручную.
+runner и Linux x64 на Ubuntu 22.04 после push в `main` и вручную.
 Файлы добавляются к тому же `android-vX.Y.Z`; Android и Apple assets
 не заменяются. Каждая платформа может публиковаться независимо от другой.
 
@@ -117,7 +117,7 @@ smoke-test, на Linux — native encrypted playback test с виртуальн�
 ## macOS и iPhone
 
 `.github/workflows/apple-release.yml` собирает обе платформы на macOS runner
-после push в серверную ветку и через `workflow_dispatch`. Текущая версия добавляется
+после push в `main` и через `workflow_dispatch`. Текущая версия добавляется
 к существующему `android-vX.Y.Z`; Android APK не заменяется. Опубликованные
 Apple assets неизменяемы: для изменения нужно поднять версию. В каждом
 Apple JSON указан фактический source commit; в текущем CI он должен совпадать
@@ -141,10 +141,10 @@ Apple (`.p12`, `.mobileprovision`) исключены из git.
 и его установка этим не проверяются. Исторические Apple версии не выдумываются
 из APK — Apple assets собираются из указанного реального git revision.
 
-Рабочая ветка: **`feat/server-roles-recommendations`**.
+Рабочая ветка: **`main`**.
 `.github/workflows/android-release.yml` запускается:
 
-- при push изменений приложения/сборки в серверную ветку;
+- при push изменений приложения/сборки в `main`;
 - при push тега `android-vX.Y.Z`;
 - вручную через Actions (`workflow_dispatch`; GitHub показывает кнопку,
   когда workflow присутствует также в default branch).
@@ -158,9 +158,8 @@ repository variable `ANDROID_VERIFY_ONLY=true` (после проверки её
 пересобираются и не заменяются при повторном push. Для новой версии измените:
 
 1. `flutter/pubspec.yaml`: например, `version: 1.3.5+17`.
-2. Если ветка содержит старый `flutter/lib/services/app_updates.dart`,
-   обновите также `AppUpdates.currentVersion`. В текущей серверной ветке этого
-   модуля нет; единственный источник версии — `pubspec.yaml`.
+2. `flutter/lib/services/app_updates.dart`: те же `AppUpdates.currentVersion`
+   и `currentBuild`, иначе проверка версии остановит сборку.
 3. Увеличивайте и версию, и `versionCode`. Не переиспользуйте старый tag.
 
 Pipeline: проверка версии/тега → постоянный signing key → Flutter

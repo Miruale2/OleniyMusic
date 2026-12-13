@@ -50,10 +50,10 @@ class ReleaseMetadataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "currentBuild"):
             release.metadata(self.root, "")
 
-    def test_server_branch_without_legacy_updater_uses_pubspec(self):
+    def test_source_without_updater_uses_pubspec(self):
         (self.root / "flutter/lib/services/app_updates.dart").unlink()
         self.assertEqual(
-            release.metadata(self.root, "refs/heads/feat/server-roles-recommendations"),
+            release.metadata(self.root, "refs/heads/main"),
             {"version": "1.3.4", "build_number": 16, "tag": "android-v1.3.4"},
         )
 

@@ -2,7 +2,7 @@ name: Windows and Linux releases
 
 on:
   push:
-    branches: [feat/server-roles-recommendations]
+    branches: [main]
     tags: ['android-v*']
     paths:
       - 'flutter/**'
@@ -62,18 +62,34 @@ jobs:
           python-version: '3.12'
       - name: Install release validation dependency
         run: python -m pip install PyYAML==6.0.4
+      - name: Check whether this platform is already published
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          # Python and jq emit CRLF on Windows; a stray \r would silently force a rebuild.
+          version=$(python scripts/android-release.py metadata | python -c 'import json,sys; print(json.load(sys.stdin)["version"])' | tr -d '\r')
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          existing=$(jq -r --arg tag "android-v$version" --arg name "Oleniy-Music-$version-$PLATFORM.json" \
+            '[.[][] | select(.tag_name == $tag) | .assets[] | select(.name == $name)] | length' "$RUNNER_TEMP/releases.json" | tr -d '\r')
+          if [[ "$existing" -gt 0 ]]; then echo "build=false" >> "$GITHUB_OUTPUT"; else echo "build=true" >> "$GITHUB_OUTPUT"; fi
       - name: Linux dependencies
-        if: matrix.platform == 'linux-x64'
+        if: steps.existing.outputs.build == 'true' && matrix.platform == 'linux-x64'
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
             libsecret-1-dev libmpv-dev libstdc++-12-dev xvfb dbus-x11 gnome-keyring pulseaudio
       - uses: subosito/flutter-action@v2
+        if: steps.existing.outputs.build == 'true'
         with:
           channel: stable
           flutter-version: '3.50.1'
           cache: true
       - name: Validate release helpers and Flutter
+        if: steps.existing.outputs.build == 'true'
         run: |
           # VPS POSIX-permission tests are covered by backend Linux CI.
           # Packaging must also work with Windows' native filesystem/encoding.
@@ -82,11 +98,11 @@ jobs:
           flutter pub get
           flutter analyze --no-fatal-infos
       - name: Build Windows release
-        if: matrix.platform == 'windows-x64'
+        if: steps.existing.outputs.build == 'true' && matrix.platform == 'windows-x64'
         working-directory: flutter
         run: flutter build windows --release
       - name: Bundle Windows runtime and install Inno Setup
-        if: matrix.platform == 'windows-x64'
+        if: steps.existing.outputs.build == 'true' && matrix.platform == 'windows-x64'
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -99,7 +115,7 @@ jobs:
           if (!(Test-Path $iscc)) { throw 'Inno Setup compiler not found' }
           "ISCC_PATH=$iscc" >> $env:GITHUB_ENV
       - name: Smoke-test Windows executable
-        if: matrix.platform == 'windows-x64'
+        if: steps.existing.outputs.build == 'true' && matrix.platform == 'windows-x64'
         shell: pwsh
         run: |
           $root = (Resolve-Path flutter/build/windows/x64/runner/Release).Path
@@ -109,11 +125,11 @@ jobs:
             if ($process.HasExited) { throw "App exited unexpectedly: $($process.ExitCode)" }
           } finally { if (!$process.HasExited) { Stop-Process -Id $process.Id -Force } }
       - name: Build Linux release
-        if: matrix.platform == 'linux-x64'
+        if: steps.existing.outputs.build == 'true' && matrix.platform == 'linux-x64'
         working-directory: flutter
         run: flutter build linux --release
       - name: Smoke-test Linux executable and audio
-        if: matrix.platform == 'linux-x64'
+        if: steps.existing.outputs.build == 'true' && matrix.platform == 'linux-x64'
         working-directory: flutter
         run: |
           pulseaudio --start --exit-idle-time=-1
@@ -121,12 +137,13 @@ jobs:
           pactl set-default-sink ci_audio
           xvfb-run -a dbus-run-session -- flutter test integration_test/native_playback_test.dart -d linux
       - name: Package Windows ZIP and Setup.exe
-        if: matrix.platform == 'windows-x64'
+        if: steps.existing.outputs.build == 'true' && matrix.platform == 'windows-x64'
         run: python scripts/desktop-release.py package --platform windows-x64 --bundle flutter/build/windows/x64/runner/Release --output desktop-release --iscc "$ISCC_PATH"
       - name: Package Linux archive
-        if: matrix.platform == 'linux-x64'
+        if: steps.existing.outputs.build == 'true' && matrix.platform == 'linux-x64'
         run: python scripts/desktop-release.py package --platform linux-x64 --bundle flutter/build/linux/x64/release/bundle --output desktop-release
       - uses: actions/upload-artifact@v4
+        if: steps.existing.outputs.build == 'true'
         with:
           name: desktop-${{ matrix.platform }}
           path: desktop-release/*

@@ -1,5 +1,5 @@
 name: Repository checks
-# No paths filter: these tests read files from flutter/, android/, deploy/, ml/ and the release workflows.
+# No paths filter: these tests read files from flutter/, deploy/, ml/ and the release workflows.
 on:
   push:
   pull_request:

@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart' show Player, PlayerState;
 import 'package:oleniy_music/controller.dart';
 import 'package:oleniy_music/models.dart';
-import 'package:oleniy_music/services/artist_top.dart';
+import 'package:oleniy_music/services/deezer.dart';
 import 'package:oleniy_music/services/library_store.dart';
 import 'package:oleniy_music/services/playback.dart';
 import 'package:oleniy_music/services/public_catalog.dart';
@@ -71,12 +71,12 @@ class FailingCatalog extends PublicCatalog {
       throw StateError('hitmox down');
 }
 
-class FixtureTop extends ArtistTop {
+class FixtureTop extends Deezer {
   FixtureTop({this.fail = false});
   final bool fail;
   @override
   Future<DiscoverySearch> search(String query) async {
-    if (fail) throw const ArtistTopException('deezer down');
+    if (fail) throw const DeezerException('deezer down');
     return const DiscoverySearch(
       albums: [Album(id: 'deezer:7', title: 'Disc', artist: 'Artist')],
     );
@@ -84,12 +84,8 @@ class FixtureTop extends ArtistTop {
 }
 
 class SourcesController extends MusicController {
-  SourcesController(
-    super.store,
-    super.playback, {
-    super.catalog,
-    super.artistTop,
-  }) : super(requireAccount: false);
+  SourcesController(super.store, super.playback, {super.catalog, super.deezer})
+    : super(requireAccount: false);
   @override
   List<Track> get tracks => const [
     Track(
@@ -141,7 +137,7 @@ void main() {
       expect(playback.paused, isFalse);
       controller.api.close();
       controller.metadata.dispose();
-      controller.artistTop.dispose();
+      controller.deezer.dispose();
       controller.catalog.dispose();
       controller.torrents.dispose();
     },
@@ -169,7 +165,7 @@ void main() {
       expect(catalog.requests, 1);
       controller.api.close();
       controller.metadata.dispose();
-      controller.artistTop.dispose();
+      controller.deezer.dispose();
       controller.catalog.dispose();
       controller.torrents.dispose();
     },
@@ -180,7 +176,7 @@ void main() {
         LibraryStore(Directory('/unused')),
         FixturePlayback(),
         catalog: deezerFails ? MatchCatalog() : FailingCatalog(),
-        artistTop: FixtureTop(fail: deezerFails),
+        deezer: FixtureTop(fail: deezerFails),
       );
       await controller.searchCatalog('song');
       expect(controller.catalogBusy, isFalse);
@@ -193,7 +189,7 @@ void main() {
       );
       controller.api.close();
       controller.metadata.dispose();
-      controller.artistTop.dispose();
+      controller.deezer.dispose();
       controller.catalog.dispose();
       controller.torrents.dispose();
     }

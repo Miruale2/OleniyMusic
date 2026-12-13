@@ -2,7 +2,7 @@ name: Apple releases
 
 on:
   push:
-    branches: [feat/server-roles-recommendations]
+    branches: [main]
     tags: ['android-v*']
     paths:
       - 'flutter/**'

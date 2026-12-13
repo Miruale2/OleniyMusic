@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../controller.dart';
-import '../main.dart' show PlayerBar;
 import '../models.dart';
 import 'artwork.dart';
+import 'player_bar.dart';
 
 void openArtist(
   BuildContext context,
@@ -164,7 +164,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
         final tracks = album.id.startsWith('library:')
             ? c.localAlbumTracks(album)
             : album.id.startsWith('deezer:')
-            ? await c.artistTop.albumTracks(album)
+            ? await c.deezer.albumTracks(album)
             : await c.metadata.albumTracks(album);
         if (!mounted || revision != _revision) return;
         setState(() {
@@ -174,7 +174,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       } else {
         if (!more && _preferTop) {
           try {
-            final top = await c.artistTop.songs(widget.artist);
+            final top = await c.deezer.songs(widget.artist);
             if (!mounted || revision != _revision) return;
             if (top.isNotEmpty) {
               setState(() {
