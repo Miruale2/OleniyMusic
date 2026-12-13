@@ -1116,3 +1116,11 @@ applicable, and focused source-failure regression independently verifies guard.
   no known vulnerabilities (govulncheck and111hostedPubpackages/OSV0findings).
   All evidence ignored under .tools/security-audit/recheck-142/. Reportnotes
   pushed separately after publication to preserve immutable appsource.
+
+## 2026-12-13 — Linux launcher: mpv segfault (Claude Sonnet 5.5)
+- Released 1.4.2 linux-x64 on Arch (mpv from pacman) segfaulted: coredump shows
+  libmpv -> lua_pcall -> libluajit -> _Unwind_RaiseException resolved into
+  libflutter_linux_gtk.so. `scripts/desktop-release.py` launcher now preloads
+  libgcc_s.so.1. LD_DEBUG=bindings on the patched local install shows libluajit
+  binding _Unwind_RaiseException to libgcc_s. Crash not reproduced on demand;
+  no new release packaged.

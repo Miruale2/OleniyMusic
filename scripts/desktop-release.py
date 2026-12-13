@@ -115,6 +115,8 @@ def package(bundle, platform, output, iscc=None):
             launcher = stage / "start-oleniy-music.sh"
             launcher.write_text('#!/bin/sh\nset -eu\nAPP_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
                                 'export LD_LIBRARY_PATH="$APP_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\n'
+                                # libflutter exports its own unwinder, which crashes mpv's LuaJIT (seen on Arch).
+                                'export LD_PRELOAD="libgcc_s.so.1${LD_PRELOAD:+:$LD_PRELOAD}"\n'
                                 'exec "$APP_DIR/oleniy_music" "$@"\n')
             launcher.chmod(0o755)
             (stage / "oleniy_music").chmod(0o755)
