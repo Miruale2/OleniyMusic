@@ -17,8 +17,7 @@ mixin _PlayerQueue on _ControllerCore, _Library {
         );
       }
       if (candidate.status == 'ready' &&
-          (candidate.kind == 'hitmox' ||
-              candidate.kind == 'demo' ||
+          (candidate.kind == 'demo' ||
               (candidate.kind == 'server' &&
                   candidate.scope == session?.scope))) {
         return candidate.copyWith(
@@ -28,20 +27,7 @@ mixin _PlayerQueue on _ControllerCore, _Library {
         );
       }
     }
-    final page = await catalog.search(query: '${track.artist} ${track.title}');
-    final match = page.tracks
-        .where((t) => MusicMetadata.sameRecording(t, track))
-        .firstOrNull;
-    if (match == null) {
-      throw StateError('«${track.title}»: полная версия не найдена в каталоге');
-    }
-    final updated = match.copyWith(
-      album: track.album,
-      artwork: track.artwork ?? match.artwork,
-      albumId: track.albumId,
-    );
-    _metadataTracks[updated.id] = updated;
-    return updated;
+    throw StateError('«${track.title}» нет в вашей библиотеке');
   }
 
   Future<_ReadyAudio> _resolveAudio(Track track) async {
@@ -74,8 +60,7 @@ mixin _PlayerQueue on _ControllerCore, _Library {
       }
       source = file.path;
     } else if (latest.kind == 'hitmox') {
-      source = (await catalog.resolve(latest)).toString();
-      headers = catalog.mediaHeaders;
+      throw StateError('Запись из архива не сохранена на устройстве');
     } else if (latest.kind == 'server') {
       if (session?.scope != latest.scope) {
         throw StateError('Войдите в аккаунт этого трека');
@@ -83,9 +68,54 @@ mixin _PlayerQueue on _ControllerCore, _Library {
       source = api.streamUri(latest.remoteId).toString();
       headers = api.mediaHeaders;
     } else {
-      source = latest.source;
+      source = latest.source.startsWith('https://')
+          ? (await catalog.resolve(latest)).toString()
+          : latest.source;
     }
     return _ReadyAudio(latest, source, headers);
+  }
+
+  /// External apps may only open from an explicit tap, never from auto-advance.
+  Future<bool> selectTrack(Track track, List<Track> items) async {
+    final link = track.providerLink;
+    if (link == null) return play(track, items);
+    final revision = _playRevision;
+    final account = _sessionRevision;
+    bool valid() =>
+        !_closed &&
+        !_accountChanging &&
+        revision == _playRevision &&
+        account == _sessionRevision;
+    try {
+      final match = await resolveDiscovery(track);
+      if (!valid()) return false;
+      final playable = <String, Track>{};
+      for (final entry in items) {
+        if (entry.id == track.id) {
+          playable[match.id] = match;
+          continue;
+        }
+        final existing = tracks
+            .where(
+              (t) =>
+                  t.kind != 'discovery' &&
+                  (t.localPath != null ||
+                      t.kind == 'server' && t.status == 'ready') &&
+                  MusicMetadata.sameRecording(t, entry),
+            )
+            .firstOrNull;
+        if (existing != null) playable[existing.id] = existing;
+      }
+      return await play(match, playable.values.toList());
+    } on StateError {
+      if (!valid() || !online) return false;
+      try {
+        if (await launchUrl(link, mode: LaunchMode.externalApplication))
+          return true;
+      } catch (_) {}
+      report(StateError('Не удалось открыть ${track.providerName}'));
+      return false;
+    }
   }
 
   @override
@@ -98,6 +128,16 @@ mixin _PlayerQueue on _ControllerCore, _Library {
     if (!signedIn) {
       report(StateError('Войдите в аккаунт'));
       return false;
+    }
+    if (connection == AccountConnection.checking && track.localPath == null) {
+      final revision = _playRevision;
+      final account = _sessionRevision;
+      if (!await checkConnection() ||
+          revision != _playRevision ||
+          account != _sessionRevision ||
+          _closed ||
+          _accountChanging)
+        return false;
     }
     if (offlineOnly && (track.localPath == null || track.kind == 'demo')) {
       report(StateError('Офлайн: этот трек не скачан'));
@@ -186,6 +226,8 @@ mixin _PlayerQueue on _ControllerCore, _Library {
       if (history.length > 200) history.removeAt(0);
       if (!_tracksById.containsKey(latest.id)) _upsert(latest);
       unawaited(save().catchError((Object e) => report(e)));
+      unawaited(trimRecentCache());
+      unawaited(cacheRecentlyPlayed(latest));
       notifyListeners();
       return true;
     } catch (e) {
@@ -294,6 +336,9 @@ mixin _PlayerQueue on _ControllerCore, _Library {
             revision != _preparationRevision ||
             playRevision != _playRevision)
           return null;
+        if (Platform.isAndroid) {
+          unawaited(_artworkCache?.resolve(ready.track));
+        }
         await playback.prepareNext(
           ready.track,
           ready.source,
@@ -318,10 +363,15 @@ mixin _PlayerQueue on _ControllerCore, _Library {
 
   Future<void> _updatePlaybackArtwork(Track track, int revision) async {
     try {
-      final path = await artworkCache.resolve(
-        displayTrack(track),
-        highQuality: true,
-      );
+      final item = displayTrack(track);
+      final thumbnail = await artworkCache.resolve(item);
+      if (_closed || _playRevision != revision || current?.id != track.id)
+        return;
+      if (thumbnail != null) {
+        playback.updateMetadata(item, artworkPath: thumbnail);
+      }
+      final path = await artworkCache.resolve(item, highQuality: true);
+      if (path == null || path == thumbnail) return;
       if (_closed || _playRevision != revision || current?.id != track.id) {
         return;
       }
@@ -380,6 +430,11 @@ mixin _PlayerQueue on _ControllerCore, _Library {
         _lastSkippedRevision != _playRevision) {
       _lastSkippedRevision = _playRevision;
       if (online) unawaited(api.recordWaveEvent(current!, 'skip'));
+      if (_eventPlayRevision != _playRevision || _eventPlaySeconds < 15) {
+        final id = current!.id;
+        _quickSkips[id] = min(3, (_quickSkips[id] ?? 0) + 1);
+        unawaited(save().catchError((Object error) => report(error)));
+      }
       final rejected = waveFeedback.recordSkip(current!);
       if (rejected != null) {
         _preparationRevision++;
@@ -498,7 +553,9 @@ mixin _PlayerQueue on _ControllerCore, _Library {
 
   Future<void> previous() async {
     if (queue.isEmpty || current == null) return;
-    if (playback.player.state.position > const Duration(seconds: 3)) {
+    if (queue.length == 1 &&
+        playback.player.state.playing &&
+        playback.player.state.position > const Duration(seconds: 3)) {
       await playback.seek(Duration.zero);
       return;
     }

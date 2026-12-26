@@ -11,7 +11,6 @@ import 'package:path/path.dart' as p;
 
 import '../models.dart';
 import 'music_metadata.dart';
-import 'public_catalog.dart';
 
 /// A lazy, native image cache. Call [resolve] only for artwork being displayed.
 ///
@@ -39,6 +38,7 @@ class ArtworkCache {
   final bool _ownsMetadata;
   final bool _hasSharedMetadata;
   final bool Function()? allowNetwork;
+  bool get networkAvailable => allowNetwork?.call() ?? true;
   final _lookupFlights = <String, Future<_ArtworkLookup>>{};
   final _lookups = <String, _ArtworkLookup>{};
   final _queue = Queue<_ImageJob>();
@@ -87,6 +87,7 @@ class ArtworkCache {
       jsonEncode([
         track.id,
         track.kind,
+        if (track.yandexId.isNotEmpty) track.yandexId,
         track.title,
         track.artist,
         track.album,
@@ -137,7 +138,7 @@ class ArtworkCache {
       // Transport, filesystem and metadata failures are optional UI artwork.
     } finally {
       if (_disposed) result = null;
-      if (!_disposed && result == null) {
+      if (!_disposed && result == null && (allowNetwork?.call() ?? true)) {
         if (_negative.length >= _maxNegative) {
           _negative.remove(_negative.keys.first)?.cancel();
         }
@@ -158,14 +159,28 @@ class ArtworkCache {
       refresh: job.refresh,
     );
     if (inline != null) return inline;
+    final id = job.track.yandexId;
+    if (job.track.kind == 'server' && RegExp(r'^[0-9]{1,18}$').hasMatch(id)) {
+      // The exact recording takes precedence over stale title-based matches.
+      final key = Uri.https('api.music.yandex.net', '/tracks/$id');
+      if (!job.refresh) {
+        final saved = await _cached(key);
+        if (saved != null) return saved;
+      }
+      if (allowNetwork?.call() ?? true) {
+        final path = await _image(key, job);
+        if (path != null) return path;
+      }
+    }
+    final original = _safeUrl(job.track.artwork);
     if ((allowNetwork?.call() ?? true) &&
         job.highQuality &&
+        job.track.providerLink == null &&
         job.track.kind != 'album' &&
         job.track.kind != 'demo') {
       final hq = await _highQuality(job);
       if (hq != null) return hq;
     }
-    final original = _safeUrl(job.track.artwork);
     if (!job.refresh) {
       if (original != null) {
         final cached = await _cached(original);
@@ -397,6 +412,39 @@ class ArtworkCache {
     }
   }
 
+  Future<Uri?> _yandexCover(Uri uri, _ArtworkJob job) async {
+    final request = http.Request('GET', uri)..followRedirects = false;
+    final response = await _wait(_client.send(request), job, _connectTimeout);
+    final reader = StreamIterator<List<int>>(response.stream);
+    try {
+      if (response.statusCode != 200) return null;
+      final data = await _wait(
+        _body(reader, limit: 512 * 1024),
+        job,
+        _readTimeout,
+      );
+      if (data == null) return null;
+      final rows = jsonDecode(utf8.decode(data))['result'];
+      if (rows is! List) return null;
+      for (final row in rows.whereType<Map>()) {
+        if (row['id'].toString() != job.track.yandexId) continue;
+        final albums = row['albums'];
+        final album = albums is List
+            ? albums.whereType<Map>().firstOrNull
+            : null;
+        final cover = row['coverUri'] ?? album?['coverUri'];
+        if (cover is! String) return null;
+        final url = _safeUrl('https://${cover.replaceAll("%%", "600x600")}');
+        if (url?.host == 'avatars.yandex.net' ||
+            url?.host == 'avatars.mds.yandex.net')
+          return url;
+      }
+      return null;
+    } finally {
+      unawaited(reader.cancel().catchError((Object _) {}));
+    }
+  }
+
   Future<String?> _loadImage(Uri uri, _ArtworkJob job) async {
     try {
       if (!job.refresh) {
@@ -404,22 +452,21 @@ class ArtworkCache {
         if (cached != null) return cached;
       }
       _checkOpen();
+      final imageUri = uri.host == 'api.music.yandex.net'
+          ? await _yandexCover(uri, job)
+          : uri;
+      if (imageUri == null || !(allowNetwork?.call() ?? true)) return null;
+      _checkOpen();
       final abort = Completer<void>();
       void cancel() {
         if (!abort.isCompleted) abort.complete();
       }
 
       final request =
-          http.AbortableRequest('GET', uri, abortTrigger: abort.future)
+          http.AbortableRequest('GET', imageUri, abortTrigger: abort.future)
             ..followRedirects = false
             ..maxRedirects = 0
             ..headers['Accept'] = 'image/*';
-      if (_isHitmox(uri)) {
-        request.headers.addAll({
-          'User-Agent': PublicCatalog.userAgent,
-          'Referer': '${PublicCatalog.origin}/',
-        });
-      }
       var abandoned = false;
       try {
         final response = await _wait(
@@ -478,11 +525,14 @@ class ArtworkCache {
     }
   }
 
-  static Future<Uint8List?> _body(StreamIterator<List<int>> reader) async {
+  static Future<Uint8List?> _body(
+    StreamIterator<List<int>> reader, {
+    int limit = _maxBytes,
+  }) async {
     final bytes = BytesBuilder(copy: false);
     while (await reader.moveNext()) {
       final chunk = reader.current;
-      if (chunk.length > _maxBytes - bytes.length) return null;
+      if (chunk.length > limit - bytes.length) return null;
       bytes.add(chunk);
     }
     return bytes.takeBytes();
@@ -627,9 +677,6 @@ class ArtworkCache {
   static bool _domain(String host, String root) =>
       host == root || host.endsWith('.$root');
 
-  static bool _isHitmox(Uri uri) =>
-      _domain(uri.host, 'hitmox.net') || _domain(uri.host, 'hitmcdn.com');
-
   static Uri? _safeUrl(String? value) {
     if (value == null ||
         value.length > 4096 ||
@@ -643,7 +690,11 @@ class ArtworkCache {
         uri.userInfo.isNotEmpty ||
         uri.port != 443 ||
         uri.hasFragment ||
-        !(_isHitmox(uri) ||
+        !(uri.host == 'avatars.yandex.net' ||
+            uri.host == 'avatars.mds.yandex.net' ||
+            _domain(uri.host, 'ytimg.com') ||
+            _domain(uri.host, 'googleusercontent.com') ||
+            _domain(uri.host, 'ggpht.com') ||
             _domain(uri.host, 'mzstatic.com') ||
             uri.host == 'cdn-images.dzcdn.net')) {
       return null;

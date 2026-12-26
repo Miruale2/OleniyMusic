@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../controller.dart';
 import 'account_dialog.dart';
-import 'artwork.dart';
-import 'mobile_player.dart';
 
 class AccountBoundary extends StatefulWidget {
   const AccountBoundary({
@@ -19,17 +17,12 @@ class AccountBoundary extends StatefulWidget {
 
 class _AccountBoundaryState extends State<AccountBoundary>
     with WidgetsBindingObserver {
-  late int _mode;
-  int get mode => !widget.controller.signedIn
-      ? 0
-      : widget.controller.offlineOnly
-      ? 1
-      : 2;
+  late bool _signedIn;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _mode = mode;
+    _signedIn = widget.controller.signedIn;
     widget.controller.addListener(_changed);
   }
 
@@ -39,10 +32,10 @@ class _AccountBoundaryState extends State<AccountBoundary>
   }
 
   void _changed() {
-    if (!mounted || mode == _mode) return;
-    setState(() => _mode = mode);
+    if (!mounted || widget.controller.signedIn == _signedIn) return;
+    setState(() => _signedIn = widget.controller.signedIn);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && mode != 2) {
+      if (mounted && !widget.controller.signedIn) {
         Navigator.of(context).popUntil((route) => route.isFirst);
       }
     });
@@ -56,11 +49,8 @@ class _AccountBoundaryState extends State<AccountBoundary>
   }
 
   @override
-  Widget build(BuildContext context) => switch (_mode) {
-    0 => AccountWelcome(controller: widget.controller),
-    1 => OfflineLibrary(controller: widget.controller),
-    _ => widget.child,
-  };
+  Widget build(BuildContext context) =>
+      _signedIn ? widget.child : AccountWelcome(controller: widget.controller);
 }
 
 class AccountWelcome extends StatelessWidget {
@@ -97,7 +87,7 @@ class AccountWelcome extends StatelessWidget {
                   const Icon(Icons.music_note_outlined, size: 64),
                   const SizedBox(height: 24),
                   Text(
-                    'Олений Music',
+                    'WaveSound',
                     style: Theme.of(context).textTheme.headlineMedium,
                   ),
                   const SizedBox(height: 16),
@@ -130,126 +120,5 @@ class AccountWelcome extends StatelessWidget {
         ),
       ),
     ),
-  );
-}
-
-class OfflineLibrary extends StatelessWidget {
-  const OfflineLibrary({super.key, required this.controller});
-  final MusicController controller;
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: controller,
-    builder: (context, _) {
-      final tracks = controller.tracks
-          .where((t) => t.localPath != null && t.kind != 'demo')
-          .toList();
-      return Scaffold(
-        appBar: AppBar(
-          title: const Text('Скачанная музыка'),
-          actions: [
-            IconButton(
-              tooltip: 'Проверить подключение',
-              onPressed: () => controller.checkConnection(),
-              icon: const Icon(Icons.refresh),
-            ),
-            IconButton(
-              tooltip: 'Выйти из аккаунта',
-              onPressed: controller.busy ? null : controller.logout,
-              icon: const Icon(Icons.logout),
-            ),
-          ],
-        ),
-        body: SafeArea(
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(
-                  controller.connection == AccountConnection.checking
-                      ? 'Проверяем подключение. Скачанные треки уже доступны.'
-                      : 'Нет связи с сервером. Вход сохранён; доступны только треки на устройстве.',
-                  textAlign: TextAlign.center,
-                ),
-              ),
-              if (controller.error != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Text(
-                    controller.error!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              Expanded(
-                child: tracks.isEmpty
-                    ? const Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(24),
-                          child: Text(
-                            'На устройстве пока нет скачанных треков.',
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      )
-                    : ListView.builder(
-                        itemCount: tracks.length,
-                        itemBuilder: (context, index) {
-                          final track = tracks[index];
-                          return ListTile(
-                            leading: Artwork(track: track, size: 48),
-                            title: Text(
-                              track.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle: Text(
-                              track.artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            trailing: Icon(
-                              track.id == controller.current?.id
-                                  ? Icons.graphic_eq
-                                  : Icons.offline_pin_outlined,
-                            ),
-                            onTap: () => controller.play(track, tracks),
-                          );
-                        },
-                      ),
-              ),
-              if (controller.current != null)
-                ListTile(
-                  title: Text(
-                    controller.current!.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: const Text('Открыть плеер'),
-                  leading: IconButton(
-                    tooltip: 'Предыдущий трек',
-                    onPressed: controller.previous,
-                    icon: const Icon(Icons.skip_previous),
-                  ),
-                  trailing: IconButton(
-                    tooltip: 'Следующий трек',
-                    onPressed: controller.next,
-                    icon: const Icon(Icons.skip_next),
-                  ),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => MobilePlayer(
-                        controller: controller,
-                        onArtist: () {},
-                        onAlbum: () {},
-                        onSimilar: null,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      );
-    },
   );
 }

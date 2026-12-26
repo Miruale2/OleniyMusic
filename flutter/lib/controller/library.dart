@@ -10,7 +10,9 @@ mixin _Library on _ControllerCore {
         _tracks.where(
           (t) =>
               (t.scope == 'device' || t.scope == scope) &&
-              (!offlineOnly || (t.localPath != null && t.kind != 'demo')),
+              (connection == AccountConnection.checking ||
+                  !offlineOnly ||
+                  (t.localPath != null && t.kind != 'demo')),
         ),
       );
     }
@@ -63,20 +65,28 @@ mixin _Library on _ControllerCore {
       .toList();
   List<Track> get favorites => tracks.where((t) => t.liked).toList();
   List<Track> get offline =>
-      tracks.where((t) => t.localPath != null || t.kind == 'demo').toList();
-  List<Track> get recent {
+      tracks.where((t) => t.localPath != null && t.kind != 'demo').toList();
+  List<Track> get recent => listeningHistory.take(50).toList();
+
+  Iterable<Track> get listeningHistory {
     return history.reversed
         .map((id) => _tracksById[id])
         .whereType<Track>()
         .where((t) => t.scope == 'device' || t.scope == session?.scope)
-        .take(50)
-        .toList();
+        .where(
+          (t) => connection != AccountConnection.offline || t.localPath != null,
+        );
   }
 
   Track displayTrack(Track track) {
     final stored = _tracksById[track.id] ?? _metadataTracks[track.id];
     if (stored != null &&
         (stored.scope == 'device' || stored.scope == session?.scope)) {
+      if (stored.artwork == null &&
+          track.artwork != null &&
+          stored.scope == track.scope) {
+        return stored.copyWith(artwork: track.artwork);
+      }
       return stored;
     }
     return track;
@@ -164,8 +174,16 @@ mixin _Library on _ControllerCore {
     if (!_liking.add(track.id)) return;
     try {
       var old = displayTrack(track);
-      if (old.kind == 'discovery') old = await resolveDiscovery(old);
+      if (old.kind == 'discovery' && old.providerLink == null)
+        old = await resolveDiscovery(old);
+      if (old.kind == 'server' && connection == AccountConnection.checking) {
+        if (!await checkConnection() || _closed || old.scope != session?.scope)
+          return;
+      }
       if (old.kind == 'server' && online) await api.favorite(old, !old.liked);
+      if (old.providerLink != null && session != null)
+        old = old.copyWith(scope: session!.scope);
+      if (!old.liked) _quickSkips.remove(old.id);
       _upsert(old.copyWith(liked: !old.liked));
       await save();
       if (online) {
@@ -231,6 +249,7 @@ mixin _Library on _ControllerCore {
     final visibleIds = tracks.map((t) => t.id).toSet();
     listened.removeWhere((id, _) => visibleIds.contains(id));
     history.removeWhere(visibleIds.contains);
+    _quickSkips.removeWhere((id, _) => visibleIds.contains(id));
     await save();
     notifyListeners();
   }

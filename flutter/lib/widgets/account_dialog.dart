@@ -70,7 +70,7 @@ class _AccountDialogState extends State<AccountDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text(_register ? 'Создать аккаунт' : 'Вход в Олений Music'),
+    title: Text(_register ? 'Создать аккаунт' : 'Вход в WaveSound'),
     content: SizedBox(
       width: 400,
       child: SingleChildScrollView(
@@ -157,9 +157,7 @@ class _AccountDialogState extends State<AccountDialog> {
                     if (!_customServer) _base.text = ApiClient.defaultBase;
                   }),
                   child: Text(
-                    _customServer
-                        ? 'Использовать Олений Music'
-                        : 'Другой сервер',
+                    _customServer ? 'Использовать WaveSound' : 'Другой сервер',
                   ),
                 ),
                 if (_customServer)

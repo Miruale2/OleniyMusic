@@ -29,20 +29,22 @@ type User struct {
 }
 
 type Track struct {
-	ID            string `json:"id"`
-	OwnerID       string `json:"-"`
-	Title         string `json:"title"`
-	Artist        string `json:"artist"`
-	Album         string `json:"album"`
-	Status        string `json:"status"`
-	Bitrate       int    `json:"bitrate_kbps"`
-	DurationMS    int64  `json:"duration_ms"`
-	OriginalBytes int64  `json:"original_bytes"`
-	EncodedBytes  int64  `json:"encoded_bytes"`
-	Error         string `json:"error"`
-	Liked         bool   `json:"liked"`
-	Codec         string `json:"codec"`
-	StreamURL     string `json:"stream_url"`
+	ID             string `json:"id"`
+	OwnerID        string `json:"-"`
+	Title          string `json:"title"`
+	Artist         string `json:"artist"`
+	Album          string `json:"album"`
+	Status         string `json:"status"`
+	Bitrate        int    `json:"bitrate_kbps"`
+	DurationMS     int64  `json:"duration_ms"`
+	OriginalBytes  int64  `json:"original_bytes"`
+	EncodedBytes   int64  `json:"encoded_bytes"`
+	Error          string `json:"error"`
+	Liked          bool   `json:"liked"`
+	Codec          string `json:"codec"`
+	StreamURL      string `json:"stream_url"`
+	SourceProvider string `json:"source_provider,omitempty"`
+	YandexID       string `json:"yandex_id,omitempty"`
 }
 
 func (t *Track) Presentation() {

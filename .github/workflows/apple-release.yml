@@ -94,7 +94,7 @@ jobs:
         run: flutter build ios --release --no-codesign
       - name: Package macOS ZIP and DMG
         if: steps.existing.outputs.build == 'true' && matrix.platform == 'macos'
-        run: python3 scripts/apple-release.py package --platform macos --app 'flutter/build/macos/Build/Products/Release/Oleniy Music.app' --output apple-release
+        run: python3 scripts/apple-release.py package --platform macos --app 'flutter/build/macos/Build/Products/Release/WaveSound.app' --output apple-release
       - name: Package iPhone IPA for user signing
         if: steps.existing.outputs.build == 'true' && matrix.platform == 'ios'
         run: python3 scripts/apple-release.py package --platform ios --app flutter/build/ios/iphoneos/Runner.app --output apple-release

@@ -227,6 +227,26 @@ void main() {
       expect(playback.replays, 0);
     },
   );
+  test(
+    'quick skips persist, likes forgive them and short queues wrap without duplicate IDs',
+    () async {
+      final a = song('a', 'Artist A');
+      final b = song('b', 'Artist B');
+      await controller.play(a, [a, b]);
+      controller.waveActive = true;
+      await controller.next();
+      await controller.refillWave();
+      expect(controller.queue.map((t) => t.id), ['b', 'a']);
+      await controller.save();
+      final store = LibraryStore(directory);
+      expect((await store.read())?['quickSkips'], {'a': 1});
+      await controller.favorite(a);
+      expect((await store.read())?['quickSkips'], isEmpty);
+      await controller.next();
+      await controller.clearStatistics();
+      expect((await store.read())?['quickSkips'], isEmpty);
+    },
+  );
   test('failed native open never falls back to silent replay', () async {
     final a = song('a', 'Artist A');
     final b = song('bad', 'Artist B');

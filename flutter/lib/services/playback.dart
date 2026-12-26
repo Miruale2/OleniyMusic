@@ -10,8 +10,9 @@ import '../models.dart';
 
 /// Keeps the same player alive while mobile UI is in the background.
 class Playback extends BaseAudioHandler with SeekHandler {
-  Playback({Player? engine})
-    : player =
+  Playback({Player? engine, bool? retainOnStop})
+    : _retainOnStop = retainOnStop ?? Platform.isAndroid,
+      player =
           engine ??
           Player(
             configuration: const PlayerConfiguration(
@@ -65,6 +66,7 @@ class Playback extends BaseAudioHandler with SeekHandler {
     );
   }
 
+  final bool _retainOnStop;
   final Player player;
   Future<void> Function(Track)? onPreparedTransition;
   _PreparedMedia? _prepared;
@@ -147,7 +149,22 @@ class Playback extends BaseAudioHandler with SeekHandler {
   Future<void> Function()? onPrevious;
   Track? _track;
   String? _artworkPath;
+  Future<String?> Function(Track)? resolveArtwork;
+
+  Future<String?> _initialArtwork(Track track) async {
+    try {
+      // Some Bluetooth receivers only read metadata on the track change.
+      // Bound the wait to a local cache hit. Slow artwork is published later.
+      return await resolveArtwork
+          ?.call(track)
+          .timeout(const Duration(milliseconds: 45), onTimeout: () => null);
+    } catch (_) {
+      return null;
+    }
+  }
+
   AudioSession? _session;
+  int? _interrupted;
 
   static Future<Playback> create() async {
     final handler = Platform.isAndroid || Platform.isIOS
@@ -157,8 +174,9 @@ class Playback extends BaseAudioHandler with SeekHandler {
               androidNotificationChannelId: 'dev.oleniy.music.playback',
               androidNotificationChannelName: 'Воспроизведение музыки',
               androidNotificationIcon: 'drawable/ic_stat_music',
-              androidNotificationOngoing: true,
-              androidStopForegroundOnPause: true,
+              artDownscaleWidth: 512,
+              artDownscaleHeight: 512,
+              androidStopForegroundOnPause: false,
             ),
           )
         : Playback();
@@ -170,7 +188,20 @@ class Playback extends BaseAudioHandler with SeekHandler {
         );
         handler._subscriptions.add(
           handler._session!.interruptionEventStream.listen((event) {
-            if (event.begin) unawaited(handler.pause());
+            if (event.begin) {
+              if (handler.player.state.playing) {
+                unawaited(handler.pause());
+                if (event.type != AudioInterruptionType.unknown) {
+                  handler._interrupted = handler._generation;
+                }
+              }
+            } else {
+              final resume = handler._interrupted == handler._generation;
+              handler._interrupted = null;
+              if (resume && event.type != AudioInterruptionType.unknown) {
+                unawaited(handler.play());
+              }
+            }
           }, onError: handler._report),
         );
         handler._subscriptions.add(
@@ -196,21 +227,8 @@ class Playback extends BaseAudioHandler with SeekHandler {
     artist: track.artist,
     album: track.album,
     duration: duration,
-    artUri: _artworkPath == null
-        ? _artUri(track.artwork)
-        : Uri.file(_artworkPath!),
+    artUri: _artworkPath == null ? null : Uri.file(_artworkPath!),
   );
-
-  Uri? _artUri(String? value) {
-    final uri = Uri.tryParse(value ?? '');
-    if (uri == null ||
-        uri.scheme != 'https' ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty) {
-      return null;
-    }
-    return uri;
-  }
 
   Future<void> open(
     Track track,
@@ -222,6 +240,7 @@ class Playback extends BaseAudioHandler with SeekHandler {
     return _serialize(() async {
       if (!_current(generation)) return;
       try {
+        final initialArtwork = _initialArtwork(track);
         final active = await _session?.setActive(true) ?? true;
         // stop/close/new open can arrive while audio focus is being acquired.
         if (!_current(generation)) {
@@ -235,8 +254,13 @@ class Playback extends BaseAudioHandler with SeekHandler {
             prepared?.track.id == track.id &&
             prepared?.source == media.uri &&
             player.state.playlist.medias.length > 1;
+        final artworkPath = await initialArtwork;
+        if (!_current(generation)) {
+          await _reset();
+          return;
+        }
         _track = track;
-        _artworkPath = null;
+        _artworkPath = artworkPath;
         mediaItem.add(_item(track, Duration(milliseconds: track.durationMs)));
         _prepared = null;
         if (usePrepared) {
@@ -268,16 +292,17 @@ class Playback extends BaseAudioHandler with SeekHandler {
   }
 
   void _publish() {
-    if (_closed) return;
+    if (_closed || _track == null) return;
     playbackState.add(
       PlaybackState(
         controls: [
           MediaControl.skipToPrevious,
           player.state.playing ? MediaControl.pause : MediaControl.play,
           MediaControl.skipToNext,
-          MediaControl.stop,
+          if (!Platform.isAndroid) MediaControl.stop,
         ],
         systemActions: const {
+          MediaAction.playPause,
           MediaAction.seek,
           MediaAction.seekForward,
           MediaAction.seekBackward,
@@ -331,9 +356,11 @@ class Playback extends BaseAudioHandler with SeekHandler {
       }
       if (!active) throw StateError('Аудиовыход занят другим приложением');
       await player.play();
+      _publish();
       if (!_current(generation)) await _reset();
     } catch (_) {
-      await _consume(_reset);
+      // A temporary focus refusal must leave the paused item resumable.
+      _publish();
       rethrow;
     }
   }
@@ -344,13 +371,23 @@ class Playback extends BaseAudioHandler with SeekHandler {
     return _consume(() => _serialize(() => _resume(generation)));
   }
 
+  @override
+  Future<void> click([MediaButton button = MediaButton.media]) =>
+      switch (button) {
+        MediaButton.media => toggle(),
+        MediaButton.previous => skipToPrevious(),
+        MediaButton.next => skipToNext(),
+      };
+
   Future<void> toggle() {
+    _interrupted = null;
     final generation = _generation;
     return _consume(
       () => _serialize(() async {
         if (!_current(generation)) return;
         if (player.state.playing) {
           await player.pause();
+          _publish();
         } else {
           await _resume(generation);
         }
@@ -360,9 +397,13 @@ class Playback extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> pause() {
+    _interrupted = null;
     return _consume(
       () => _serialize(() async {
-        if (!_closed) await player.pause();
+        if (!_closed && _track != null) {
+          await player.pause();
+          _publish();
+        }
       }),
     );
   }
@@ -427,6 +468,14 @@ class Playback extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> stop() {
+    if (_retainOnStop && _track != null && !_closed) return pause();
+    return releaseSession();
+  }
+
+  @override
+  Future<void> onNotificationDeleted() => releaseSession();
+
+  Future<void> releaseSession() {
     onStop?.call();
     ++_generation;
     if (_closed) return _closing ?? Future<void>.value();
@@ -442,6 +491,7 @@ class Playback extends BaseAudioHandler with SeekHandler {
     onStop = null;
     onPrevious = null;
     onPreparedTransition = null;
+    resolveArtwork = null;
     return _closing = _serialize(() async {
       try {
         await _cleanup([

@@ -49,25 +49,44 @@ mixin _TrackList on _ShellState {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          subtitle: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: track.artist.isEmpty
-                ? null
-                : () =>
-                      openArtist(context, c, track.artist, id: track.artistId),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 3),
-              child: Text(
-                track.status == 'ready'
-                    ? track.artist
-                    : '${track.artist} · ${track.status}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: Theme.of(context).colorScheme.primary),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: track.artist.isEmpty
+                    ? null
+                    : () => openArtist(
+                        context,
+                        c,
+                        track.artist,
+                        id: track.artistId,
+                      ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Text(
+                    track.status == 'ready'
+                        ? track.artist
+                        : '${track.artist} · ${track.status}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                ),
               ),
-            ),
+              if (track.sourceLabel.isNotEmpty)
+                Text(
+                  track.sourceLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+            ],
           ),
-          onTap: () => c.play(track, items),
+          onTap: () => c.selectTrack(track, items),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -92,6 +111,13 @@ mixin _TrackList on _ShellState {
               PopupMenuButton<String>(
                 tooltip: 'Действия с треком',
                 onSelected: (action) {
+                  if (action == 'provider')
+                    unawaited(
+                      launchUrl(
+                        track.providerLink!,
+                        mode: LaunchMode.externalApplication,
+                      ),
+                    );
                   if (action == 'similar') unawaited(c.startWave(seed: track));
                   if (action == 'artist') {
                     openArtist(context, c, track.artist, id: track.artistId);
@@ -104,6 +130,11 @@ mixin _TrackList on _ShellState {
                   }
                 },
                 itemBuilder: (_) => [
+                  if (track.providerLink != null)
+                    PopupMenuItem(
+                      value: 'provider',
+                      child: Text('Открыть в ${track.providerName}'),
+                    ),
                   const PopupMenuItem(
                     value: 'similar',
                     child: Text('В духе трека'),
@@ -121,8 +152,7 @@ mixin _TrackList on _ShellState {
                     value: 'playlist',
                     child: Text('Добавить в плейлист'),
                   ),
-                  if (track.localPath == null &&
-                      ['hitmox', 'server', 'discovery'].contains(track.kind))
+                  if (track.localPath == null && track.kind == 'server')
                     const PopupMenuItem(
                       value: 'download',
                       child: Text('Скачать для офлайн'),

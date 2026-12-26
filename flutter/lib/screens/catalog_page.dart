@@ -3,11 +3,47 @@ part of 'music_shell.dart';
 /// Online catalog page.
 mixin _CatalogPage on _ShellState {
   Widget catalogPage(double inset) {
-    final searching = c.catalogQuery.trim().isNotEmpty;
+    if (c.connection == AccountConnection.offline) {
+      final saved = filtered(c.offline);
+      return CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: ListTile(
+              title: const Text('Поиск в скачанных треках'),
+              trailing: IconButton(
+                tooltip: 'Проверить подключение',
+                onPressed: c.refreshConnection,
+                icon: const Icon(Icons.cloud_off_outlined),
+              ),
+            ),
+          ),
+          if (saved.isNotEmpty)
+            trackSliver(saved, inset)
+          else
+            const SliverToBoxAdapter(
+              child: Center(child: Text('Ничего не найдено')),
+            ),
+        ],
+      );
+    }
+    final searching = filter.trim().isNotEmpty && filter == c.catalogQuery;
+    final query = filter.trim().toLowerCase();
+    final local = query.isEmpty
+        ? <Track>[]
+        : c.tracks
+              .where(
+                (t) =>
+                    t.kind != 'discovery' &&
+                    '${t.artist} ${t.title} ${t.album}'.toLowerCase().contains(
+                      query,
+                    ),
+              )
+              .take(5)
+              .toList();
     final found = c.discovery;
     // The chips are hidden without a query, so the chosen one must not apply.
     final selected = searching ? searchKind : 0;
-    bool show(int kind) => selected == 0 || selected == kind;
+    bool show(int kind) => searching && (selected == 0 || selected == kind);
     Widget section(Widget child) => SliverPadding(
       padding: EdgeInsets.symmetric(horizontal: inset, vertical: 8),
       sliver: SliverToBoxAdapter(child: child),
@@ -15,30 +51,29 @@ mixin _CatalogPage on _ShellState {
     Widget heading(String text) =>
         section(Text(text, style: Theme.of(context).textTheme.titleLarge));
     final nothingFound =
+        searching &&
+        (selected != 0 || local.isEmpty) &&
         !c.catalogBusy &&
-        c.catalogError == null &&
-        c.discoveryError == null &&
-        (!show(1) || found.tracks.isEmpty && c.catalogTracks.isEmpty) &&
-        (!show(2) || found.artists.isEmpty) &&
-        (!show(3) || found.albums.isEmpty);
+        (!show(1) || c.catalogError == null && c.catalogTracks.isEmpty) &&
+        (!show(2) || c.discoveryError == null && found.tracks.isEmpty);
     return CustomScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      key: ValueKey(query),
       slivers: [
-        section(
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  searching ? 'Результаты поиска' : 'Онлайн-каталог · Hitmox',
-                ),
-              ),
-              IconButton(
-                tooltip: 'Обновить',
-                onPressed: c.catalogBusy ? null : () => c.searchCatalog(filter),
-                icon: const Icon(Icons.refresh),
-              ),
-            ],
+        if (query.isEmpty) ...[
+          section(
+            const Text('Поиск в библиотеке, Яндекс Музыке и YouTube Music'),
           ),
-        ),
+          if (c.recent.isNotEmpty) ...[
+            heading('Недавно слушали'),
+            trackSliver(
+              <String, Track>{
+                for (final t in c.recent) t.id: t,
+              }.values.take(8).toList(),
+              inset,
+            ),
+          ],
+        ],
         if (searching)
           section(
             Wrap(
@@ -47,9 +82,8 @@ mixin _CatalogPage on _ShellState {
               children: [
                 for (final (kind, label) in const [
                   'Всё',
-                  'Треки',
-                  'Исполнители',
-                  'Альбомы',
+                  'Яндекс Музыка',
+                  'YouTube Music',
                 ].indexed)
                   ChoiceChip(
                     label: Text(label),
@@ -60,27 +94,28 @@ mixin _CatalogPage on _ShellState {
             ),
           ),
         if (c.catalogBusy) section(const LinearProgressIndicator()),
-        if (c.discoveryError != null) section(Text(c.discoveryError!)),
-        if (c.catalogError != null) section(Text(c.catalogError!)),
-        if (show(2) && found.artists.isNotEmpty) ...[
-          heading('Исполнители'),
+        if (selected == 0 && local.isNotEmpty) ...[
+          heading('В библиотеке'),
+          trackSliver(local, inset),
+        ],
+        if (show(1) && c.catalogError != null ||
+            show(2) && c.discoveryError != null)
           section(
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                for (final artist in found.artists) artistCard(artist),
-              ],
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: c.catalogBusy ? null : () => c.searchCatalog(filter),
+                icon: const Icon(Icons.refresh),
+                label: const Text('Повторить поиск'),
+              ),
             ),
           ),
-        ],
-        if (show(1) && found.tracks.isNotEmpty) ...[
-          heading('Треки'),
+        if (show(2) && c.discoveryError != null)
+          section(Text(c.discoveryError!)),
+        if (show(1) && c.catalogError != null) section(Text(c.catalogError!)),
+        if (show(2) && found.tracks.isNotEmpty) ...[
+          heading('YouTube Music'),
           trackSliver(found.tracks, inset),
-        ],
-        if (show(3) && found.albums.isNotEmpty) ...[
-          heading('Альбомы'),
-          section(AlbumGrid(albums: found.albums, controller: c)),
         ],
         if (nothingFound)
           SliverFillRemaining(
@@ -92,7 +127,7 @@ mixin _CatalogPage on _ShellState {
             ),
           ),
         if (show(1) && c.catalogTracks.isNotEmpty) ...[
-          if (searching) heading('Ещё на Hitmox'),
+          if (searching) heading('Яндекс Музыка'),
           trackSliver(c.catalogTracks, inset),
           if (!c.catalogBusy && c.catalogNextOffset != null)
             section(
@@ -108,40 +143,4 @@ mixin _CatalogPage on _ShellState {
       ],
     );
   }
-
-  Widget artistCard(CatalogArtist artist) => SizedBox(
-    width: 112,
-    child: InkWell(
-      borderRadius: BorderRadius.circular(12),
-      // The Deezer id is not a Hitmox id, so only the name is passed on.
-      onTap: () => openArtist(context, c, artist.name),
-      child: Padding(
-        padding: const EdgeInsets.all(8),
-        child: Column(
-          children: [
-            ClipOval(
-              child: Artwork(
-                track: Track(
-                  id: 'artist-cover:${artist.id}',
-                  title: artist.name,
-                  artist: artist.name,
-                  source: '',
-                  kind: 'album',
-                  artwork: artist.artwork,
-                ),
-                size: 96,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              artist.name,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
 }

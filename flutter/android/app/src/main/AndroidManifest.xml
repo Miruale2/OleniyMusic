@@ -6,11 +6,63 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <application
-        android:label="Олений Music"
+        android:label="WaveSound"
         android:allowBackup="false"
         android:usesCleartextTraffic="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <activity
+            android:name="dev.oleniy.oleniy_music.shortcuts.PhoneShortcutActivity"
+            android:exported="true"
+            android:label="@string/shortcut_phone_label"
+            android:icon="@drawable/shortcut_phone"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:noHistory="true"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name="dev.oleniy.oleniy_music.shortcuts.MessagesShortcutActivity"
+            android:exported="true"
+            android:label="@string/shortcut_messages_label"
+            android:icon="@drawable/shortcut_messages"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:noHistory="true"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name="dev.oleniy.oleniy_music.shortcuts.CameraShortcutActivity"
+            android:exported="true"
+            android:label="@string/shortcut_camera_label"
+            android:icon="@drawable/shortcut_camera"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:noHistory="true"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name="dev.oleniy.oleniy_music.shortcuts.BrowserShortcutActivity"
+            android:exported="true"
+            android:label="@string/shortcut_browser_label"
+            android:icon="@drawable/shortcut_browser"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:noHistory="true"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
         <activity
             android:name="dev.oleniy.oleniy_music.MainActivity"
             android:exported="true"
@@ -58,6 +110,10 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <package android:name="com.android.dialer" />
+        <package android:name="com.android.messaging" />
+        <package android:name="app.grapheneos.camera" />
+        <package android:name="app.vanadium.browser" />
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

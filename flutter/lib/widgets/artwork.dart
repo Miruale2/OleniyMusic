@@ -38,8 +38,9 @@ class _ArtworkState extends State<Artwork> {
   Future<String?>? _loading;
   Future<String?>? _preview;
   String get _identity =>
-      '${widget.track.id}|${widget.track.artwork}|${widget.track.artist}|${widget.track.title}|${widget.highQuality}';
+      '${widget.track.id}|${widget.track.yandexId}|${widget.track.artwork}|${widget.track.artist}|${widget.track.title}|${widget.highQuality}';
   String? _lastIdentity;
+  bool _wasOffline = false;
 
   @override
   void didChangeDependencies() {
@@ -54,12 +55,17 @@ class _ArtworkState extends State<Artwork> {
   @override
   void didUpdateWidget(Artwork oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_identity != _lastIdentity) _load();
+    if (_identity != _lastIdentity ||
+        (_wasOffline && _cache?.networkAvailable == true))
+      _load();
   }
 
   void _load({bool refresh = false}) {
     _lastIdentity = _identity;
-    _preview = widget.highQuality ? _cache?.resolve(widget.track) : null;
+    _wasOffline = _cache?.networkAvailable == false;
+    _preview = widget.highQuality
+        ? _cache?.resolve(widget.track, refresh: refresh)
+        : null;
     _loading = _cache?.resolve(
       widget.track,
       refresh: refresh,
@@ -101,7 +107,10 @@ class _ArtworkState extends State<Artwork> {
                     if (preview.data != null) {
                       return _image(preview.data!, fallback);
                     }
-                    return fallback;
+                    return preview.connectionState == ConnectionState.done &&
+                            snapshot.connectionState == ConnectionState.done
+                        ? _retry(fallback)
+                        : fallback;
                   },
                 );
               }

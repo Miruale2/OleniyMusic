@@ -161,7 +161,7 @@ class _AppUpdateScopeState extends State<AppUpdateScope>
         if (mounted && result == 'permission') {
           setState(
             () => message =
-                'Разрешите обновления из Олений Music и снова нажмите «Установить»',
+                'Разрешите обновления из WaveSound и снова нажмите «Установить»',
           );
         }
       } else if (Platform.isWindows) {

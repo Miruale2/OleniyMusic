@@ -38,7 +38,7 @@ void main() {
   ) async {
     AccountCredentials? result;
     await openDialog(tester, (value) => result = value);
-    expect(find.text('Вход в Олений Music'), findsOneWidget);
+    expect(find.text('Вход в WaveSound'), findsOneWidget);
     expect(field('Адрес своего сервера'), findsNothing);
     await tester.enterText(field('Email'), 'admin@example.com');
     await tester.enterText(field('Пароль'), ' password-with-spaces ');
@@ -72,7 +72,7 @@ void main() {
     await tester.tap(find.text('Создать'));
     await tester.pumpAndSettle();
     expect(result!.name, 'Слушатель');
-    expect(result!.base, 'https://music.oleny.fun');
+    expect(result!.base, ApiClient.defaultBase);
   });
 
   testWidgets('self-hosting remains opt-in and rejects invalid server URLs', (

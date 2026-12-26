@@ -254,7 +254,7 @@ jobs:
           fi
           if [[ "$state" == missing ]]; then
             gh api --method POST "repos/$GH_REPO/releases" \
-              -f "tag_name=$TAG" -f "name=Олений Music $VERSION" \
+              -f "tag_name=$TAG" -f "name=WaveSound $VERSION" \
               -F draft=true -F generate_release_notes=true > created.json
             release_id=$(jq -r .id created.json)
           else

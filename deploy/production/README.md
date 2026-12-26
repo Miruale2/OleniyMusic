@@ -1,5 +1,26 @@
 # Изолированный стек Oleniy на общем VPS
 
+## WaveSound на `astolfo.ru`
+
+2026-12-26 развёрнут отдельный стек `wavesound` в `/opt/wavesound` на VPS
+`astolfo.ru`. DNS `music.astolfo.ru` указывает на этот сервер. Внешний HTTPS
+терминирует отдельный Nginx vhost; запросы идут через loopback `127.0.0.1:18080`
+к Caddy и API. Сертификат Let's Encrypt автопродлевается certbot. Проект имеет
+отдельные Docker-сети, тома и PostgreSQL; существующие сайты и gateway не менялись.
+Секреты лежат в `deploy/production/wavesound-secrets.env` на сервере, mode 0600.
+
+Проверены `nginx -t`, редирект HTTP→HTTPS, сертификат hostname и
+`https://music.astolfo.ru/health/ready` (`200`, `ready`). API и PostgreSQL
+healthy. Для обслуживания только этого стека:
+
+```sh
+cd /opt/wavesound/deploy/production
+docker compose --project-name wavesound --env-file wavesound-secrets.env \
+  -f compose.yaml -f compose.nginx.yaml ps
+```
+
+##
+
 Opt-in Prometheus/Grafana развёрнут: `monitoring/README.md`. При обслуживании
 рабочего мониторинга добавлять `--env-file monitoring/monitoring.env` и
 `-f compose.monitoring.yaml` к base/public. Без overlay обслуживается прежний

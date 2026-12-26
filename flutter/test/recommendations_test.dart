@@ -1275,7 +1275,7 @@ void main() {
     final result = await service.wave(
       library: [saved],
       listened: {},
-      discoveryBudget: Duration.zero,
+      discoveryBudget: const Duration(milliseconds: 5),
     );
     expect(result, [saved]);
     service.dispose();

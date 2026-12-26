@@ -71,6 +71,7 @@ mixin _Downloads on _ControllerCore, _Library {
     _upsert(
       track.copyWith(
         localPath: protected.localPath,
+        cached: track.cached,
         liked: fresh?.liked,
         artwork: track.artwork ?? fresh?.artwork,
         album: track.album.isNotEmpty ? track.album : fresh?.album,
@@ -147,6 +148,106 @@ mixin _Downloads on _ControllerCore, _Library {
     torrents.cancel();
   }
 
+  final Set<String> _recentCacheTasks = {};
+  Future<void> _cacheTrimPending = Future<void>.value();
+
+  Future<void> setRecentCacheLimit(int value) async {
+    if (![0, 10, 25, 50, 100].contains(value)) {
+      throw ArgumentError.value(value, 'value');
+    }
+    recentCacheLimit = value;
+    await save();
+    await trimRecentCache();
+    notifyListeners();
+  }
+
+  @override
+  Future<void> trimRecentCache() {
+    final operation = _cacheTrimPending.then((_) => _trimRecentCache());
+    _cacheTrimPending = operation.catchError((Object _) {});
+    return operation;
+  }
+
+  Future<void> _trimRecentCache() async {
+    final keep = <String>{};
+    if (recentCacheLimit > 0) {
+      for (final id in history.reversed) {
+        final track = _tracksById[id];
+        if (track == null || track.kind != 'server' || !track.cached) continue;
+        keep.add(id);
+        if (keep.length >= recentCacheLimit) break;
+      }
+    }
+    var changed = false;
+    for (final track in _tracks.where(
+      (t) => t.cached && !keep.contains(t.id),
+    )) {
+      if (track.id == current?.id) continue;
+      final path = track.localPath;
+      final encryptedRoot = p.join(store.directory.path, 'encrypted');
+      if (path != null &&
+          encryptedAudio!.isEncrypted(track) &&
+          p.isWithin(encryptedRoot, path)) {
+        final file = File(path);
+        if (await file.exists()) await file.delete();
+      }
+      _upsert(track.copyWith(removeLocalPath: true, cached: false));
+      changed = true;
+    }
+    if (changed) {
+      await save();
+      storageBytes = await _storedBytes();
+    }
+  }
+
+  @override
+  Future<void> cacheRecentlyPlayed(Track track) async {
+    final limit = recentCacheLimit;
+    if (limit == 0 ||
+        !online ||
+        track.kind != 'server' ||
+        track.scope != session?.scope ||
+        track.localPath != null ||
+        !_recentCacheTasks.add(track.id))
+      return;
+    final revision = _sessionRevision;
+    final client = http.Client();
+    try {
+      final request = http.Request('GET', api.streamUri(track.remoteId))
+        ..headers.addAll(api.mediaHeaders)
+        ..followRedirects = false;
+      final response = await client
+          .send(request)
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode != 200) {
+        unawaited(response.stream.listen(null).cancel());
+        return;
+      }
+      final cached = await store.saveDownload(
+        track.copyWith(cached: true),
+        response.stream.timeout(const Duration(seconds: 60)),
+        contentLength: response.contentLength,
+      );
+      if (_closed ||
+          revision != _sessionRevision ||
+          !online ||
+          recentCacheLimit == 0) {
+        final path = cached.localPath;
+        if (path != null && await File(path).exists())
+          await File(path).delete();
+        return;
+      }
+      await commitOffline(cached.copyWith(cached: true));
+      storageBytes = await _storedBytes();
+      await trimRecentCache();
+    } catch (_) {
+      // Cache is opportunistic. A playback that succeeded stays successful.
+    } finally {
+      client.close();
+      _recentCacheTasks.remove(track.id);
+    }
+  }
+
   Future<void> download(Track track) => run(() async {
     if (!online) throw StateError('Офлайн: скачивание недоступно');
     if (track.kind == 'discovery') track = await resolveDiscovery(track);
@@ -163,9 +264,6 @@ mixin _Downloads on _ControllerCore, _Library {
       }
       uri = api.streamUri(track.remoteId);
       headers = api.mediaHeaders;
-    } else if (track.kind == 'hitmox') {
-      uri = await catalog.resolve(track);
-      headers = catalog.mediaHeaders;
     } else {
       throw StateError('Этот трек нельзя скачать');
     }

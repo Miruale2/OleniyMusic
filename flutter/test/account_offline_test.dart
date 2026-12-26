@@ -11,6 +11,7 @@ import 'package:media_kit/media_kit.dart'
     show Player, PlayerState, PlayerStream;
 import 'package:oleniy_music/controller.dart';
 import 'package:oleniy_music/models.dart';
+import 'package:oleniy_music/screens/music_shell.dart';
 import 'package:oleniy_music/services/api_client.dart';
 import 'package:oleniy_music/services/library_store.dart';
 import 'package:oleniy_music/services/playback.dart';
@@ -46,7 +47,7 @@ class FakePlayback implements Playback {
   }
 
   @override
-  Future<void> stop() async {}
+  Future<void> releaseSession() async {}
   @override
   Future<void> close() async {}
   @override
@@ -142,6 +143,75 @@ void main() {
     return c;
   }
 
+  test('slow startup sync leaves foreground controls available', () async {
+    await const FlutterSecureStorage().write(
+      key: 'oleniy.session',
+      value: jsonEncode(account.toJson()),
+    );
+    final gate = Completer<http.Response>();
+    final transport = MockClient((_) => gate.future);
+    addTearDown(transport.close);
+    final c = MusicController(
+      LibraryStore(root),
+      FakePlayback(),
+      api: ApiClient(client: transport),
+    );
+    controllers.add(c);
+    await c.load();
+    expect(c.connection, AccountConnection.checking);
+    expect(c.busy, isFalse);
+    final check = c.checkConnection();
+    gate.complete(http.Response('offline', 503));
+    await check;
+    expect(c.connection, AccountConnection.offline);
+  });
+
+  test(
+    'upgrade removes bundled tracks from saved library and keeps user tracks',
+    () async {
+      final store = LibraryStore(root);
+      final controller = MusicController(
+        store,
+        FakePlayback(),
+        requireAccount: false,
+      );
+      controllers.add(controller);
+      await store.write({
+        'tracks': [
+          const Track(
+            id: 'demo-aurora',
+            kind: 'demo',
+            source: '',
+            artist: 'Artist',
+            title: 'Demo',
+          ).toJson(),
+          const Track(
+            id: 'own',
+            source: '',
+            artist: 'Artist',
+            title: 'Demo',
+          ).toJson(),
+        ],
+        'playlists': [
+          Playlist(id: 'demo', title: 'Demo').toJson(),
+          Playlist(
+            id: 'own-list',
+            title: 'My list',
+            trackIds: ['demo-aurora', 'own'],
+          ).toJson(),
+        ],
+        'history': ['own', 'demo-aurora'],
+        'listened': {'own': 3, 'demo-aurora': 10},
+      });
+      await controller.load();
+      expect(controller.tracks.single.id, 'own');
+      expect(controller.playlists.single.trackIds, ['own']);
+      expect(controller.history, ['own']);
+      expect(controller.listened, {'own': 3});
+      expect((await store.read())!['tracks'], hasLength(1));
+    },
+  );
+
   test(
     'first launch requires an account even if old local files exist',
     () async {
@@ -199,6 +269,18 @@ void main() {
       expect((c.playback as FakePlayback).opened, isEmpty);
     },
   );
+  test(
+    'offline wave plays only downloaded tracks in the current account',
+    () async {
+      final c = await load();
+      await c.startWave();
+      expect(c.waveActive, isTrue);
+      expect(c.current?.id, 'local');
+      expect(c.queue.map((track) => track.id), ['local']);
+      await c.refillWave();
+      expect(c.queue.map((track) => track.id), ['local']);
+    },
+  );
   test('manual offline logout removes the remembered account', () async {
     final c = await load();
     await c.logout();
@@ -238,32 +320,129 @@ void main() {
       );
     },
   );
+  test('two failed checks keep the current track and session intact', () async {
+    final c = await load();
+    c.connection = AccountConnection.online;
+    c.current = const Track(
+      id: 'stream',
+      artist: 'A',
+      title: 'Playing',
+      source: 'fixture',
+    );
+    c.waveActive = true;
+    expect(await c.checkConnection(), isFalse);
+    expect(c.connection, AccountConnection.online);
+    expect(await c.checkConnection(), isFalse);
+    expect(c.connection, AccountConnection.offline);
+    expect(c.current?.id, 'stream');
+    expect(c.waveActive, isTrue);
+    expect(c.signedIn, isTrue);
+  });
+
+  testWidgets('connectivity preserves the current route, logout closes it', (
+    tester,
+  ) async {
+    final c = (await tester.runAsync(() => load(remembered: false)))!;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AccountBoundary(
+          controller: c,
+          child: GestureDetector(
+            onTap: () {},
+            child: const Text('SECRET ONLINE CATALOG'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Войти или зарегистрироваться'), findsOneWidget);
+    expect(find.text('SECRET ONLINE CATALOG'), findsNothing);
+    c.api.session = account;
+    c.connection = AccountConnection.checking;
+    c.notifyListeners();
+    await tester.pump();
+    expect(find.text('Скачанная музыка'), findsNothing);
+    expect(find.text('SECRET ONLINE CATALOG').hitTestable(), findsOneWidget);
+    final nav = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(
+      nav.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('Плеер')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final state in [
+      AccountConnection.online,
+      AccountConnection.offline,
+      AccountConnection.online,
+    ]) {
+      c.connection = state;
+      c.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Плеер'), findsOneWidget);
+      expect(find.text('Скачанная музыка'), findsNothing);
+    }
+    c.api.session = null;
+    c.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('Войти или зарегистрироваться'), findsOneWidget);
+    expect(find.text('Плеер'), findsNothing);
+    expect(find.text('SECRET ONLINE CATALOG'), findsNothing);
+    expect(find.text('Онлайн'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+  });
   testWidgets(
-    'mandatory gate replaces main UI; offline screen has no catalog',
+    'downloads filter survives a disconnect and excludes remote tracks',
     (tester) async {
-      final c = (await tester.runAsync(() => load(remembered: false)))!;
+      final c = (await tester.runAsync(() => load()))!;
+      c.connection = AccountConnection.online;
       await tester.pumpWidget(
         MaterialApp(
-          home: AccountBoundary(
-            controller: c,
-            child: const Text('SECRET ONLINE CATALOG'),
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: AccountBoundary(
+                controller: c,
+                child: MusicShell(controller: c),
+              ),
+            ),
           ),
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Войти или зарегистрироваться'), findsOneWidget);
-      expect(find.text('SECRET ONLINE CATALOG'), findsNothing);
-      c.api.session = account;
-      c.connection = AccountConnection.offline;
-      c.notifyListeners();
+      await tester.tap(find.text('Библиотека').last);
       await tester.pumpAndSettle();
-      expect(find.text('Скачанная музыка'), findsOneWidget);
-      expect(find.text('SECRET ONLINE CATALOG'), findsNothing);
+      expect(find.text('Онлайн'), findsOneWidget);
+      await tester.tap(find.text('Скачанные'));
+      await tester.pumpAndSettle();
+      expect(find.text('Онлайн'), findsNothing);
+      expect(find.text('Скачанный'), findsOneWidget);
+      expect(find.text('Чужой'), findsNothing);
+      await tester.runAsync(() async {
+        await c.checkConnection();
+        await c.checkConnection();
+      });
+      await tester.pumpAndSettle();
+      expect(c.connection, AccountConnection.offline);
+      expect(
+        tester
+            .widget<FilterChip>(find.widgetWithText(FilterChip, 'Скачанные'))
+            .selected,
+        isTrue,
+      );
+      expect(find.text('Скачанный'), findsOneWidget);
+      await tester.tap(find.byTooltip('Поиск'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'скач');
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Скачанный'), findsOneWidget);
       expect(find.text('Онлайн'), findsNothing);
       await tester.pumpWidget(const SizedBox());
-      await tester.pumpAndSettle();
     },
   );
+
   testWidgets(
     'offline library virtualizes 1000 rows and scrolls without overflow',
     (tester) async {
@@ -298,12 +477,32 @@ void main() {
       }))!;
       final watch = Stopwatch()..start();
       await tester.pumpWidget(
-        MaterialApp(home: OfflineLibrary(controller: large)),
+        MaterialApp(
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: AccountBoundary(
+                controller: large,
+                child: MusicShell(controller: large),
+              ),
+            ),
+          ),
+        ),
       );
       await tester.pumpAndSettle();
+      expect(find.text('Моя волна'), findsOneWidget);
+      await tester.tap(find.text('Библиотека').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Скачанные'));
+      await tester.pumpAndSettle();
+      expect(find.text('Local 0'), findsOneWidget);
+      expect(find.text('1000 треков'), findsOneWidget);
       expect(find.byType(ListTile).evaluate().length, lessThan(40));
       for (var i = 0; i < 20; i++) {
-        await tester.drag(find.byType(ListView), const Offset(0, -350));
+        await tester.drag(
+          find.byType(CustomScrollView).first,
+          const Offset(0, -350),
+        );
         await tester.pump(const Duration(milliseconds: 16));
         expect(tester.takeException(), isNull);
       }

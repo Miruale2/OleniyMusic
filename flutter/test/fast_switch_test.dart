@@ -91,21 +91,21 @@ void main() {
           id: 'a',
           title: 'A',
           artist: 'Artist',
-          source: 'https://audio.test/a.mp3',
+          source: 'fixture:a',
         );
         const b = Track(
           id: 'b',
           title: 'B',
           artist: 'Artist',
           source: 'https://audio.test/b.mp3',
-          kind: 'hitmox',
+          kind: 'remote',
         );
         const c = Track(
           id: 'c',
           title: 'C',
           artist: 'Artist',
           source: 'https://audio.test/c.mp3',
-          kind: 'hitmox',
+          kind: 'remote',
         );
         expect(await controller.play(a, [a, b, c]), isTrue);
         await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -149,11 +149,11 @@ void main() {
         source: 'fixture:a',
       );
       const b = Track(
-        id: 'hitmox:42',
+        id: 'remote:42',
         title: 'B',
         artist: 'Artist',
-        source: 'fixture:b',
-        kind: 'hitmox',
+        source: 'https://audio.test/b.mp3',
+        kind: 'remote',
       );
       controller.current = a;
       controller.queue.addAll([a, b]);

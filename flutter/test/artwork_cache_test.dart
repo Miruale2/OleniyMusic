@@ -10,9 +10,8 @@ import 'package:oleniy_music/services/music_metadata.dart';
 import 'package:path/path.dart' as p;
 import 'package:oleniy_music/models.dart';
 import 'package:oleniy_music/services/artwork_cache.dart';
-import 'package:oleniy_music/services/public_catalog.dart';
 
-const _url = 'https://statcore.hitmcdn.com/cover.png';
+const _url = 'https://avatars.yandex.net/cover.png';
 const _apple = 'https://is1-ssl.mzstatic.com/image/cover.jpg';
 final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC',
@@ -131,11 +130,58 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  test(
+    'exact Yandex artwork replaces a failed lookup and survives offline restart',
+    () async {
+      const track = Track(
+        id: 'server:1',
+        kind: 'server',
+        source: '',
+        artist: 'Artist',
+        title: 'Song',
+        yandexId: '123',
+      );
+      final client = _Client((req) async {
+        if (req.url.host == 'api.music.yandex.net') {
+          return _response(
+            bytes: utf8.encode(
+              jsonEncode({
+                'result': [
+                  {'id': 123, 'coverUri': 'avatars.yandex.net/cover/%%'},
+                ],
+              }),
+            ),
+          );
+        }
+        return _response();
+      });
+      final first = cache(client);
+      final paths = await Future.wait([
+        first.resolve(track),
+        first.resolve(track, highQuality: true),
+      ]);
+      expect(paths.first, isNotNull);
+      expect(paths.last, paths.first);
+      expect(client.requests.map((r) => r.url.toString()), [
+        'https://api.music.yandex.net/tracks/123',
+        'https://avatars.yandex.net/cover/600x600',
+      ]);
+      final offline = ArtworkCache(
+        directory,
+        client: client,
+        allowNetwork: () => false,
+      );
+      caches.add(offline);
+      expect(await offline.resolve(track), paths.first);
+      expect(client.requests.length, 2);
+    },
+  );
+
   test('lazy download, absolute SHA256 filename and restart reuse', () async {
     final client = _Client((_) async => _response());
     final first = cache(client);
     expect(client.requests, isEmpty);
-    const url = 'https://statcore.hitmcdn.com/../../cover.png?name=../../evil';
+    const url = 'https://avatars.yandex.net/../../cover.png?name=../../evil';
     final path = await first.resolve(_track(artwork: url));
     final digest = sha256.convert(utf8.encode(Uri.parse(url).toString()));
     expect(path, p.join(directory.path, 'artwork-cache', '$digest.img'));
@@ -179,7 +225,7 @@ void main() {
       final service = cache(client);
       for (final url in [
         _url,
-        'https://ru.hitmox.net/cover.png',
+        'https://i.ytimg.com/cover.png',
         _apple,
         'https://is2-ssl.mzstatic.com/other.png',
       ]) {
@@ -192,13 +238,8 @@ void main() {
           request.headers.keys.map((key) => key.toLowerCase()),
           isNot(contains(anyOf('authorization', 'cookie'))),
         );
-        if (request.url.host.endsWith('mzstatic.com')) {
-          expect(request.headers['Referer'], isNull);
-          expect(request.headers['User-Agent'], isNull);
-        } else {
-          expect(request.headers['User-Agent'], PublicCatalog.userAgent);
-          expect(request.headers['Referer'], '${PublicCatalog.origin}/');
-        }
+        expect(request.headers['Referer'], isNull);
+        expect(request.headers['User-Agent'], isNull);
       }
     },
   );
@@ -207,8 +248,8 @@ void main() {
     final client = _Client((_) async => _response());
     final service = cache(client);
     for (final url in [
-      'http://statcore.hitmcdn.com/a',
-      'https://hitmcdn.com.evil.test/a',
+      'http://avatars.yandex.net/a',
+      'https://yandex.net.evil.test/a',
       'https://evilmzstatic.com/a',
       'https://mzstatic.com.evil.test/a',
       'https://dzcdn.net/a',
@@ -217,14 +258,14 @@ void main() {
       'https://cdn-images.dzcdn.net.evil.test/a',
       'http://cdn-images.dzcdn.net/a',
       'https://arbitrary.example/cover.png',
-      'https://user:pass@ru.hitmox.net/a',
-      'https://@ru.hitmox.net/a',
-      'https://ru.hitmox.net:444/a',
+      'https://user:pass@i.ytimg.com/a',
+      'https://@i.ytimg.com/a',
+      'https://i.ytimg.com:444/a',
       'https://127.0.0.1/a',
-      'https://ru.hitmox.net/a#fragment',
-      'https://ru.hitmox.net\\@evil.test/a',
-      'https://ru.hitmox.net/a\n',
-      '//ru.hitmox.net/a',
+      'https://i.ytimg.com/a#fragment',
+      'https://i.ytimg.com\\@evil.test/a',
+      'https://i.ytimg.com/a\n',
+      '//i.ytimg.com/a',
       'file:///tmp/art.png',
       'data:image/png;base64,anything',
       '',
@@ -336,7 +377,7 @@ void main() {
   test('fallback exact metadata cover and persistent fallback alias', () async {
     var enrichments = 0;
     final client = _Client(
-      (request) async => request.url.host.endsWith('hitmcdn.com')
+      (request) async => request.url.host.endsWith('yandex.net')
           ? _response(status: 404)
           : _response(),
     );
@@ -994,7 +1035,7 @@ void main() {
       'shared pure metadata fixes a failed thumbnail without any HQ probes',
       () async {
         final client = _Client(
-          (request) async => request.url.host.endsWith('hitmcdn.com')
+          (request) async => request.url.host.endsWith('yandex.net')
               ? _response(status: 404)
               : _response(),
         );

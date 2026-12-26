@@ -139,7 +139,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(PlayerBar)).height, lessThan(120));
-      expect(find.text('Популярные песни'), findsOneWidget);
+      expect(find.text('Песни исполнителя'), findsOneWidget);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       top.dispose();
@@ -148,7 +148,7 @@ void main() {
     }
   });
 
-  testWidgets('artist page retains top order and opens the album track list', (
+  testWidgets('artist page shows catalog and supports album navigation', (
     tester,
   ) async {
     final top = FixtureTop();
@@ -171,25 +171,22 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Популярные песни'), findsOneWidget);
-      expect(
-        tester.getTopLeft(find.text('First popular song')).dy,
-        lessThan(tester.getTopLeft(find.text('Second popular song')).dy),
+      expect(find.text('Песни исполнителя'), findsOneWidget);
+      expect(find.text('Native catalog song'), findsOneWidget);
+      expect(catalog.suppliedId, '');
+      openAlbum(
+        tester.element(find.byType(DiscoveryPage)),
+        controller,
+        const Album(
+          id: 'itunes:123',
+          title: 'Fixture Album',
+          artist: 'Fixture Artist',
+        ),
       );
-      expect(catalog.suppliedId, isNull);
-      await tester.scrollUntilVisible(
-        find.text('Fixture Album'),
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(find.text('Fixture Album'));
       await tester.pumpAndSettle();
       expect(find.text('Треки альбома'), findsOneWidget);
       expect(find.text('Album first song'), findsOneWidget);
-      expect(
-        find.text('Полные версии ищутся в каталоге при воспроизведении'),
-        findsOneWidget,
-      );
+      expect(find.text('Записи из вашей библиотеки'), findsOneWidget);
       expect(tester.takeException(), isNull);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());

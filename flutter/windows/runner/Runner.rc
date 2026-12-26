@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "dev.oleniy" "\0"
-            VALUE "FileDescription", "Oleniy Music" "\0"
+            VALUE "FileDescription", "WaveSound" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "Oleniy Music" "\0"
+            VALUE "InternalName", "WaveSound" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 dev.oleniy. All rights reserved." "\0"
-            VALUE "OriginalFilename", "Oleniy Music.exe" "\0"
-            VALUE "ProductName", "Oleniy Music" "\0"
+            VALUE "OriginalFilename", "oleniy_music.exe" "\0"
+            VALUE "ProductName", "WaveSound" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

@@ -1,0 +1,6 @@
+# Serve through the VPS's existing Nginx vhosts without binding public ports.
+services:
+  edge:
+    ports: !override ["127.0.0.1:18080:80"]
+    environment:
+      OLENIY_SITE_ADDRESS: http://:80

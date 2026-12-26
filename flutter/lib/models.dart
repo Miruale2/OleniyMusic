@@ -8,6 +8,8 @@ class Track {
   final String artistId;
   final String albumId;
   final String source;
+  final String sourceProvider;
+  final String yandexId;
   final String kind;
   final String scope;
   final String remoteId;
@@ -15,7 +17,51 @@ class Track {
   final String? artwork;
   final int durationMs;
   final bool liked;
+  final bool cached;
   final String status;
+
+  String? get providerName => id.startsWith('yandex:')
+      ? 'Яндекс Музыка'
+      : id.startsWith('youtube:')
+      ? 'YouTube Music'
+      : null;
+  Uri? get providerLink {
+    if (kind != 'discovery') return null;
+    if (id == 'yandex:$remoteId' && RegExp(r'^\d+$').hasMatch(remoteId))
+      return Uri.https('music.yandex.ru', '/track/$remoteId');
+    if (id == 'youtube:$remoteId' &&
+        RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(remoteId))
+      return Uri.https('music.youtube.com', '/watch', {'v': remoteId});
+    return null;
+  }
+
+  /// Human readable provenance, never exposing a local filesystem path.
+  String get sourceLabel {
+    final provider = switch (kind) {
+      'server' => switch (sourceProvider) {
+        'yandex' => 'Яндекс Музыка',
+        'youtube' => 'YouTube Music',
+        'zip' => 'ZIP-архив',
+        _ => '',
+      },
+      'hitmox' => 'Архив',
+      'demo' => 'Демо WaveSound',
+      'discovery' when sourceProvider == 'youtube_video' =>
+        'YouTube Music · Видео',
+      'discovery' => providerName ?? 'Поиск',
+      _ => _sourceHost(source),
+    };
+    if (provider.isEmpty) return '';
+    return localPath == null ? 'Источник: $provider' : 'Скачан: $provider';
+  }
+
+  static String _sourceHost(String value) {
+    final uri = Uri.tryParse(value);
+    if (uri == null || !uri.hasAuthority || uri.host.isEmpty) {
+      return value.startsWith('asset:///') ? 'WaveSound' : '';
+    }
+    return uri.host;
+  }
 
   const Track({
     required this.id,
@@ -25,6 +71,8 @@ class Track {
     this.album = '',
     this.artistId = '',
     this.albumId = '',
+    this.sourceProvider = '',
+    this.yandexId = '',
     this.kind = 'local',
     this.scope = 'device',
     this.remoteId = '',
@@ -32,12 +80,15 @@ class Track {
     this.artwork,
     this.durationMs = 0,
     this.liked = false,
+    this.cached = false,
     this.status = 'ready',
   });
 
   Track copyWith({
     String? scope,
     bool? liked,
+    bool? cached,
+    bool removeLocalPath = false,
     String? localPath,
     String? title,
     String? artist,
@@ -54,13 +105,16 @@ class Track {
     artistId: artistId ?? this.artistId,
     albumId: albumId ?? this.albumId,
     source: source,
+    sourceProvider: sourceProvider,
+    yandexId: yandexId,
     kind: kind,
     scope: scope ?? this.scope,
     remoteId: remoteId,
-    localPath: localPath ?? this.localPath,
+    localPath: removeLocalPath ? null : localPath ?? this.localPath,
     artwork: artwork ?? this.artwork,
     durationMs: durationMs ?? this.durationMs,
     liked: liked ?? this.liked,
+    cached: cached ?? this.cached,
     status: status,
   );
 
@@ -72,6 +126,8 @@ class Track {
     'artistId': artistId,
     'albumId': albumId,
     'source': source,
+    if (sourceProvider.isNotEmpty) 'sourceProvider': sourceProvider,
+    if (yandexId.isNotEmpty) 'yandexId': yandexId,
     'kind': kind,
     'scope': scope,
     'remoteId': remoteId,
@@ -79,6 +135,7 @@ class Track {
     'artwork': artwork,
     'durationMs': durationMs,
     'liked': liked,
+    if (cached) 'cached': true,
     'status': status,
   };
 
@@ -87,6 +144,8 @@ class Track {
     title: json['title'] as String,
     artist: json['artist'] as String,
     source: json['source'] as String,
+    sourceProvider: json['sourceProvider'] as String? ?? '',
+    yandexId: json['yandexId'] as String? ?? '',
     album: json['album'] as String? ?? '',
     artistId: json['artistId'] as String? ?? '',
     albumId: json['albumId'] as String? ?? '',
@@ -97,6 +156,7 @@ class Track {
     artwork: json['artwork'] as String?,
     durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
     liked: json['liked'] as bool? ?? false,
+    cached: json['cached'] as bool? ?? false,
     status: json['status'] as String? ?? 'ready',
   );
 }
