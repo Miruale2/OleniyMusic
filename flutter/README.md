@@ -284,3 +284,13 @@ WAV→Opus/избранное/Range, смену его email/пароля и у�
 с локальным Go/PostgreSQL (1production smoke пропущен), analyze без
 ошибок/предупреждений. Подробный отчёт и ограничения: `../SECURITY_REVIEW.md`.
 Физический Android/Samsung для этой версии не тестировался.
+
+## Graphite для GrapheneOS
+
+WaveSound устанавливает только плеер. Четыре ярлыка для телефона, сообщений,
+камеры и Vanadium собраны в отдельный пакет `local.graphite.shortcuts`.
+После настройки Flutter выполните из `flutter/android` команду
+`./gradlew :graphite:assembleRelease`. APK появится в
+`flutter/build/graphite/outputs/apk/release/`. Пакет можно удалить независимо.
+При обновлении со встроенных ярлыков добавьте новые ярлыки на рабочий стол
+из списка приложений.

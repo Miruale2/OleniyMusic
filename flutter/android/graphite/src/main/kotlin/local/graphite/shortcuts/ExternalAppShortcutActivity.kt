@@ -1,4 +1,4 @@
-package dev.oleniy.oleniy_music.shortcuts
+package local.graphite.shortcuts
 
 import android.app.Activity
 import android.content.Intent
@@ -16,6 +16,8 @@ abstract class ExternalAppShortcutActivity : Activity() {
                 .setPackage(packageNameToLaunch)
         try {
             startActivity(launch)
+        } catch (_: android.content.ActivityNotFoundException) {
+            android.widget.Toast.makeText(this, "Приложение не установлено", android.widget.Toast.LENGTH_SHORT).show()
         } finally {
             finish()
         }
