@@ -265,12 +265,13 @@ void main() {
   );
 
   test(
-    'disabled recent cache streams the provider URL without storing it',
+    'disabled recent cache keeps only the current provider track temporarily',
     () async {
       final playback = _Playback();
       final resolver = _FakeResolver(
         audio: {
           _youtubeTrack.id: [1, 2, 3],
+          _secondTrack.id: [4, 5, 6],
         },
       );
       final c = controller(playback, resolver)..recentCacheLimit = 0;
@@ -279,10 +280,28 @@ void main() {
       expect(await c.selectTrack(_youtubeTrack, [_youtubeTrack]), isTrue);
 
       expect(resolver.resolves[_youtubeTrack.id], 1);
-      expect(playback.openedSource, 'https://media.example/aaaaaaaaaaa.m4a');
+      expect(playback.openedSource, startsWith('http://127.0.0.1:'));
       expect(c.current?.title, 'First');
-      expect(c.offline, isEmpty);
-      expect(c.tracks.where((t) => t.localPath != null), isEmpty);
+      final first = c.tracks.singleWhere((t) => t.id == _youtubeTrack.id);
+      expect(first.cached, isTrue);
+      expect(first.localPath, isNotNull);
+      expect(await File(first.localPath!).exists(), isTrue);
+
+      expect(
+        await c.selectTrack(_secondTrack, [_youtubeTrack, _secondTrack]),
+        isTrue,
+      );
+      await c.trimRecentCache();
+
+      expect(
+        c.tracks.singleWhere((t) => t.id == _youtubeTrack.id).localPath,
+        isNull,
+      );
+      expect(await File(first.localPath!).exists(), isFalse);
+      expect(
+        c.tracks.singleWhere((t) => t.id == _secondTrack.id).localPath,
+        isNotNull,
+      );
     },
   );
 

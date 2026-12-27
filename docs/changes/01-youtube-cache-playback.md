@@ -13,8 +13,10 @@
 
 - Добавлен `ProviderResolver` (`flutter/lib/services/provider_resolver.dart`):
   - YouTube Music: InnerTube `player` с резервной цепочкой клиентов
-    `IOS → ANDROID → ANDROID_VR`; выбирается прямой аудиопоток (приоритет —
-    `m4a` AAC itag 140, затем `webm` Opus itag 251, затем лучший доступный).
+    `IOS_PRODUCER → VISIONOS → IOS → ANDROID → ANDROID_VR` и bounded Range
+    загрузкой (подробно в `06-youtube-range-403-fix.md`); выбирается прямой
+    аудиопоток (приоритет — `m4a` AAC itag 140, затем `webm` Opus itag 251,
+    затем лучший доступный).
   - SoundCloud: публичный `api-v2.soundcloud.com` с получением `client_id` из
     JS-ассетов и повтором при истёкшем `client_id`; поддержаны прогрессивные
     потоки и HLS (`init.mp4` + `m4s`-сегменты склеиваются в один `m4a`).
@@ -33,8 +35,11 @@
   2. если включён кэш недавних треков (`recentCacheLimit > 0`), скачивает аудио
      через `_downloadProvider(cached: true)`, шифрует через
      `EncryptedAudio.seal` и воспроизводит локальную `.opv`-копию;
-  3. если кэш выключен (`recentCacheLimit == 0`), воспроизводит прямой URL
-     провайдера без сохранения на диск.
+  3. если кэш выключен (`recentCacheLimit == 0`), трек всё равно скачивается
+     временно в кэш (`cached: true`) на время воспроизведения и удаляется при
+     переключении трека/следующем запуске: googlevideo с `rqh=1` не отдаёт
+     аудио без конечного Range, поэтому прямой поток в mpv невозможен
+     (см. `06-youtube-range-403-fix.md`).
 - `LibraryStore.saveDownload` принимает явное расширение аудио (`.m4a`, `.webm`,
   `.mp3`), чтобы корректно выбирать MIME при шифровании.
 - `download(track)` поддерживает discovery-треки провайдеров: скачивает и

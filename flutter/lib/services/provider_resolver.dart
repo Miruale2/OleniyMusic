@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart' show md5;
 import 'package:http/http.dart' as http;
@@ -60,21 +61,26 @@ class ProviderResolver {
     http.Client? client,
     PublicCatalog? catalog,
     this.timeout = const Duration(seconds: 20),
-  }) : _client = client ?? http.Client(),
+    this.youtubeChunkSize = 1 << 20,
+  }) : assert(youtubeChunkSize > 0),
+       _client = client ?? http.Client(),
        _ownsClient = client == null,
        _catalog = catalog;
 
+  // YouTube now enforces bounded Range requests for `rqh=1` media URLs and
+  // limits most non-PO-token clients to the first ~60 seconds of a track.
+  // IOS_PRODUCER and VISIONOS (the clients current yt-dlp prefers) still
+  // return plain full-length audio URLs. The other clients remain as fallbacks.
   static const _youtubeClients = [
     (
-      clientName: 'IOS',
-      clientVersion: '20.11.6',
-      headerName: '5',
+      clientVersion: '0.147.945',
+      headerName: '92',
       userAgent:
-          'com.google.ios.youtube/20.11.6 (iPhone16,2; U; CPU iOS 18_3_2 '
-          'like Mac OS X;)',
+          'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU '
+          'iOS 18_3_2 like Mac OS X;)',
       context: {
-        'clientName': 'IOS',
-        'clientVersion': '20.11.6',
+        'clientName': 'IOS_PRODUCER',
+        'clientVersion': '0.147.945',
         'deviceMake': 'Apple',
         'deviceModel': 'iPhone16,2',
         'osName': 'iPhone',
@@ -84,7 +90,41 @@ class ProviderResolver {
       },
     ),
     (
-      clientName: 'ANDROID',
+      clientVersion: '1.02',
+      headerName: '101',
+      userAgent:
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) '
+          'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 '
+          'Safari/605.1.15',
+      context: {
+        'clientName': 'VISIONOS',
+        'clientVersion': '1.02',
+        'deviceMake': 'Apple',
+        'deviceModel': 'RealityDevice17,1',
+        'osName': 'visionOS',
+        'osVersion': '26.5.23O471',
+        'hl': 'en',
+        'gl': 'US',
+      },
+    ),
+    (
+      clientVersion: '21.02.3',
+      headerName: '5',
+      userAgent:
+          'com.google.ios.youtube/21.02.3 (iPhone16,2; U; CPU iOS 18_3_2 '
+          'like Mac OS X;)',
+      context: {
+        'clientName': 'IOS',
+        'clientVersion': '21.02.3',
+        'deviceMake': 'Apple',
+        'deviceModel': 'iPhone16,2',
+        'osName': 'iPhone',
+        'osVersion': '18.3.2.22D82',
+        'hl': 'en',
+        'gl': 'US',
+      },
+    ),
+    (
       clientVersion: '20.10.38',
       headerName: '3',
       userAgent:
@@ -101,21 +141,20 @@ class ProviderResolver {
       },
     ),
     (
-      clientName: 'ANDROID_VR',
-      clientVersion: '1.62.27',
+      clientVersion: '1.65.10',
       headerName: '28',
       userAgent:
-          'com.google.android.apps.youtube.vr.oculus/1.62.27 '
-          '(Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1) '
+          'com.google.android.apps.youtube.vr.oculus/1.65.10 '
+          '(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) '
           'gzip',
       context: {
         'clientName': 'ANDROID_VR',
-        'clientVersion': '1.62.27',
+        'clientVersion': '1.65.10',
         'deviceMake': 'Oculus',
         'deviceModel': 'Quest 3',
         'androidSdkVersion': 32,
         'osName': 'Android',
-        'osVersion': '12',
+        'osVersion': '12L',
         'hl': 'en',
         'gl': 'US',
       },
@@ -124,10 +163,12 @@ class ProviderResolver {
   static const _maxResponseBytes = 8 * 1024 * 1024;
   static const _maxSegmentBytes = 32 * 1024 * 1024;
   static const _maxTrackBytes = 512 * 1024 * 1024;
+  static const _minYoutubeChunkSize = 64 * 1024;
 
   final http.Client _client;
   final bool _ownsClient;
   final Duration timeout;
+  final int youtubeChunkSize;
   PublicCatalog? _catalog;
   String? _soundcloudClientId;
   bool _disposed = false;
@@ -349,61 +390,136 @@ class ProviderResolver {
 
   // ---------------------------------------------------------------- YouTube
 
+  Future<({int status, Map<String, dynamic>? data})> _youtubeRequest(
+    ({
+      String clientVersion,
+      String headerName,
+      String userAgent,
+      Map<String, Object> context,
+    })
+    client,
+    String videoId, {
+    String? visitorData,
+  }) async {
+    final context = Map<String, Object>.from(client.context);
+    if (visitorData != null && visitorData.isNotEmpty) {
+      context['visitorData'] = visitorData;
+    }
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'User-Agent': client.userAgent,
+      'X-YouTube-Client-Name': client.headerName,
+      'X-YouTube-Client-Version': client.clientVersion,
+      'X-Goog-Api-Format-Version': '2',
+      if (visitorData != null && visitorData.isNotEmpty)
+        'X-Goog-Visitor-Id': visitorData,
+    };
+    final response = await _guard(
+      'YouTube Music',
+      () => _client
+          .post(
+            Uri.https('music.youtube.com', '/youtubei/v1/player', {
+              'prettyPrint': 'false',
+            }),
+            headers: headers,
+            body: jsonEncode({
+              'context': {'client': context},
+              'videoId': videoId,
+              'contentCheckOk': true,
+              'racyCheckOk': true,
+              'playbackContext': {
+                'contentPlaybackContext': {
+                  'html5Preference': 'HTML5_PREF_WANTS',
+                },
+              },
+            }),
+          )
+          .timeout(timeout),
+    );
+    if (response.statusCode != 200) {
+      return (status: response.statusCode, data: null);
+    }
+    return (status: 200, data: _decodeMap(response.bodyBytes, 'YouTube Music'));
+  }
+
+  ProviderException _youtubeStatusError(Map status) {
+    final reason = status['reason'];
+    return ProviderException(
+      reason is String && reason.isNotEmpty
+          ? 'YouTube Music: $reason'
+          : 'Видео недоступно в YouTube Music',
+    );
+  }
+
+  String? _youtubeVisitorData(Map<String, dynamic> data) {
+    final context = data['responseContext'];
+    if (context is! Map) return null;
+    final visitor = context['visitorData'];
+    if (visitor is! String) return null;
+    final trimmed = visitor.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
   Future<({Map<String, dynamic> data, String userAgent})> _youtubePlayer(
-    String videoId,
-  ) async {
+    String videoId, {
+    bool requireAudio = false,
+  }) async {
     Object? lastError;
     for (final client in _youtubeClients) {
       try {
-        final response = await _guard(
-          'YouTube Music',
-          () => _client
-              .post(
-                Uri.https('music.youtube.com', '/youtubei/v1/player', {
-                  'prettyPrint': 'false',
-                }),
-                headers: {
-                  'Content-Type': 'application/json',
-                  'User-Agent': client.userAgent,
-                  'X-YouTube-Client-Name': client.headerName,
-                  'X-YouTube-Client-Version': client.clientVersion,
-                  'X-Goog-Api-Format-Version': '2',
-                },
-                body: jsonEncode({
-                  'context': {'client': client.context},
-                  'videoId': videoId,
-                  'contentCheckOk': true,
-                  'racyCheckOk': true,
-                }),
-              )
-              .timeout(timeout),
-        );
-        if (response.statusCode == 403) {
-          lastError = const ProviderException(
+        var response = await _youtubeRequest(client, videoId);
+        if (response.status == 403) {
+          throw const ProviderException(
             'YouTube Music отклонил запрос данных трека (HTTP 403).',
           );
-          break;
         }
-        if (response.statusCode != 200) {
+        if (response.status != 200 || response.data == null) {
           lastError = const ProviderException(
             'YouTube Music временно недоступен',
           );
           continue;
         }
-        final value = _decodeMap(response.bodyBytes, 'YouTube Music');
-        final status = value['playabilityStatus'];
+        var data = response.data!;
+        var status = data['playabilityStatus'];
         if (status is Map && status['status'] != 'OK') {
-          final reason = status['reason'];
-          lastError = ProviderException(
-            reason is String && reason.isNotEmpty
-                ? 'YouTube Music: $reason'
-                : 'Видео недоступно в YouTube Music',
+          final visitor = _youtubeVisitorData(data);
+          if (visitor != null) {
+            final retry = await _youtubeRequest(
+              client,
+              videoId,
+              visitorData: visitor,
+            );
+            if (retry.status == 403) {
+              throw const ProviderException(
+                'YouTube Music отклонил запрос данных трека (HTTP 403).',
+              );
+            }
+            if (retry.status == 200 && retry.data != null) {
+              final retryData = retry.data!;
+              final retryStatus = retryData['playabilityStatus'];
+              if (retryStatus is Map && retryStatus['status'] != 'OK') {
+                lastError = _youtubeStatusError(retryStatus);
+              } else {
+                data = retryData;
+                status = retryStatus;
+              }
+            }
+          }
+        }
+        if (status is Map && status['status'] != 'OK') {
+          lastError = _youtubeStatusError(status);
+          continue;
+        }
+        if (requireAudio && _youtubeFormats(data, client.userAgent).isEmpty) {
+          lastError = const ProviderException(
+            'YouTube Music не отдал аудиопоток',
           );
           continue;
         }
-        return (data: value, userAgent: client.userAgent);
+        return (data: data, userAgent: client.userAgent);
       } on ProviderException catch (error) {
         lastError = error;
+        if (error.message.contains('HTTP 403')) rethrow;
       }
     }
     throw lastError is ProviderException
@@ -416,7 +532,7 @@ class ProviderResolver {
         ? Map<String, dynamic>.from(data['videoDetails'] as Map)
         : const <String, dynamic>{};
     final title = _clean(details['title']);
-    final author = _clean(details['author']);
+    final author = _cleanYoutubeAuthor(details['author']);
     var displayTitle = title;
     if (displayTitle != null &&
         author != null &&
@@ -472,7 +588,9 @@ class ProviderResolver {
     }
     return input.copyWith(
       title: input.title.trim().isEmpty ? _clean(details['title']) : null,
-      artist: input.artist.trim().isEmpty ? _clean(details['author']) : null,
+      artist: input.artist.trim().isEmpty
+          ? _cleanYoutubeAuthor(details['author'])
+          : null,
       artwork: input.artwork ?? artwork,
       durationMs: input.durationMs > 0
           ? null
@@ -485,20 +603,68 @@ class ProviderResolver {
     if (link == null) {
       throw const ProviderException('Некорректная ссылка YouTube Music');
     }
-    final player = await _youtubePlayer(link);
+    final player = await _youtubePlayer(link, requireAudio: true);
     final data = player.data;
     final merged = _mergeYoutubeMetadata(track, data);
-    final streaming = data['streamingData'];
-    if (streaming is! Map) {
+    final formats = _youtubeFormats(data, player.userAgent);
+    if (formats.isEmpty) {
       throw const ProviderException('YouTube Music не отдал аудиопоток');
     }
-    final candidates = <Map<String, dynamic>>[];
+    final chosen = formats.first;
+    if (chosen.contentLength != null &&
+        chosen.contentLength! > _maxTrackBytes) {
+      throw const ProviderException('Аудиофайл слишком большой');
+    }
+    Future<_YoutubeFormat?> refresh() async {
+      try {
+        final fresh = await _youtubePlayer(link, requireAudio: true);
+        for (final candidate in _youtubeFormats(fresh.data, fresh.userAgent)) {
+          if (candidate.itag != chosen.itag ||
+              candidate.mimeType != chosen.mimeType) {
+            continue;
+          }
+          if (chosen.contentLength != null &&
+              candidate.contentLength != chosen.contentLength) {
+            continue;
+          }
+          if (chosen.lastModified.isNotEmpty &&
+              candidate.lastModified != chosen.lastModified) {
+            continue;
+          }
+          if (chosen.audioTrack.isNotEmpty &&
+              candidate.audioTrack != chosen.audioTrack) {
+            continue;
+          }
+          return candidate;
+        }
+      } on ProviderException {
+        // The original media 403 is reported if refreshing fails too.
+      }
+      return null;
+    }
+
+    return ProviderStream(
+      track: merged,
+      url: chosen.url,
+      headers: chosen.headers,
+      extension: chosen.extension,
+      contentLength: chosen.contentLength,
+      open: () => _openYoutubeRangeStream(format: chosen, refresh: refresh),
+    );
+  }
+
+  List<_YoutubeFormat> _youtubeFormats(
+    Map<String, dynamic> data,
+    String userAgent,
+  ) {
+    final streaming = data['streamingData'];
+    if (streaming is! Map) return const [];
+    final formats = <_YoutubeFormat>[];
     for (final list in [streaming['adaptiveFormats'], streaming['formats']]) {
       if (list is! List) continue;
       for (final item in list.whereType<Map>()) {
-        final row = Map<String, dynamic>.from(item);
-        final mime = row['mimeType'];
-        final url = row['url'];
+        final mime = item['mimeType'];
+        final url = item['url'];
         if (mime is! String ||
             !mime.startsWith('audio/') ||
             url is! String ||
@@ -511,38 +677,40 @@ class ProviderResolver {
             !_isYoutubeMediaHost(parsed.host)) {
           continue;
         }
-        candidates.add(row);
+        final itag = '${item['itag'] ?? ''}';
+        final bitrate = item['bitrate'] is num
+            ? (item['bitrate'] as num).toInt()
+            : 0;
+        final audioTrack = item['audioTrack'] is Map
+            ? '${(item['audioTrack'] as Map)['id'] ?? ''}'
+            : '';
+        formats.add(
+          _YoutubeFormat(
+            url: parsed,
+            headers: {'User-Agent': userAgent},
+            mimeType: mime,
+            extension: mime.contains('mp4') ? '.m4a' : '.webm',
+            itag: itag,
+            contentLength: int.tryParse('${item['contentLength'] ?? ''}'),
+            lastModified: '${item['lastModified'] ?? ''}',
+            audioTrack: audioTrack,
+            score: _youtubeScore(itag: itag, mimeType: mime, bitrate: bitrate),
+          ),
+        );
       }
     }
-    if (candidates.isEmpty) {
-      throw const ProviderException('YouTube Music не отдал аудиопоток');
-    }
-    candidates.sort((a, b) => _youtubeScore(b).compareTo(_youtubeScore(a)));
-    final chosen = candidates.first;
-    final url = Uri.parse(chosen['url'] as String);
-    final mime = chosen['mimeType'] as String;
-    final extension = mime.contains('mp4') ? '.m4a' : '.webm';
-    final contentLength = int.tryParse('${chosen['contentLength'] ?? ''}');
-    final headers = {'User-Agent': player.userAgent};
-    return ProviderStream(
-      track: merged,
-      url: url,
-      headers: headers,
-      extension: extension,
-      contentLength: contentLength,
-      open: () => _openHttpStream(url, headers: headers),
-    );
+    formats.sort((a, b) => b.score.compareTo(a.score));
+    return formats;
   }
 
-  static int _youtubeScore(Map<String, dynamic> format) {
-    final itag = format['itag'];
-    final bitrate = format['bitrate'] is num
-        ? (format['bitrate'] as num).toInt()
-        : 0;
-    if (itag == 140) return 1000000 + bitrate;
-    if (itag == 251) return 900000 + bitrate;
-    final mime = '${format['mimeType'] ?? ''}';
-    if (mime.startsWith('audio/mp4')) return 800000 + bitrate;
+  static int _youtubeScore({
+    required String itag,
+    required String mimeType,
+    required int bitrate,
+  }) {
+    if (itag == '140') return 1000000 + bitrate;
+    if (itag == '251') return 900000 + bitrate;
+    if (mimeType.startsWith('audio/mp4')) return 800000 + bitrate;
     return bitrate;
   }
 
@@ -556,6 +724,133 @@ class ProviderResolver {
 
   static bool _isYoutubeMediaHost(String host) =>
       host == 'googlevideo.com' || host.endsWith('.googlevideo.com');
+
+  /// googlevideo URLs with `rqh=1` only serve bounded byte ranges and may
+  /// reject ranges tied to one visitor/session. Fetch them in chunks, renewing
+  /// the player URL on 403 and shrinking the range if the edge limits it.
+  Stream<List<int>> _openYoutubeRangeStream({
+    required _YoutubeFormat format,
+    required Future<_YoutubeFormat?> Function() refresh,
+  }) async* {
+    var current = format;
+    var chunkSize = youtubeChunkSize;
+    final minChunk = youtubeChunkSize < _minYoutubeChunkSize
+        ? 1
+        : _minYoutubeChunkSize;
+    var offset = 0;
+    var total = current.contentLength;
+    if (total != null && total > _maxTrackBytes) {
+      throw const ProviderException('Аудиофайл слишком большой');
+    }
+    var refreshedForChunk = false;
+    var received = 0;
+    while (total == null || offset < total) {
+      final end = total != null
+          ? math.min(offset + chunkSize - 1, total - 1)
+          : offset + chunkSize - 1;
+      final request = http.Request('GET', current.url)
+        ..headers.addAll(current.headers)
+        ..headers['Range'] = 'bytes=$offset-$end';
+      final response = await _guard(
+        'YouTube Music',
+        () => _client.send(request).timeout(timeout),
+      );
+      if (response.statusCode == 403) {
+        unawaited(response.stream.listen(null).cancel());
+        if (!refreshedForChunk) {
+          refreshedForChunk = true;
+          final fresh = await refresh();
+          if (fresh != null) {
+            current = fresh;
+            continue;
+          }
+        }
+        if (chunkSize > minChunk) {
+          chunkSize = math.max(minChunk, chunkSize ~/ 2);
+          refreshedForChunk = false;
+          continue;
+        }
+        final expires = int.tryParse(
+          current.url.queryParameters['expire'] ?? '',
+        );
+        final expired =
+            expires != null &&
+            expires > 0 &&
+            expires <= DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        throw ProviderException(
+          'YouTube Music отказал в доступе к аудио (HTTP 403). '
+          '${expired ? "Срок ссылки истёк по часам устройства." : "Проверьте доступность трека на сайте сервиса."}',
+        );
+      }
+      if (response.statusCode != 206 &&
+          !(response.statusCode == 200 && offset == 0)) {
+        unawaited(response.stream.listen(null).cancel());
+        throw ProviderException('YouTube Music: HTTP ${response.statusCode}');
+      }
+      ({int start, int end, int? total})? range;
+      if (response.statusCode == 206) {
+        range = _parseContentRange(response.headers['content-range']);
+        if (range == null || range.start != offset) {
+          unawaited(response.stream.listen(null).cancel());
+          throw const ProviderException(
+            'YouTube Music вернул некорректный диапазон аудио',
+          );
+        }
+        if (total == null) {
+          total = range.total;
+          if (total != null && total > _maxTrackBytes) {
+            unawaited(response.stream.listen(null).cancel());
+            throw const ProviderException('Аудиофайл слишком большой');
+          }
+        } else if (range.total != null && range.total != total) {
+          unawaited(response.stream.listen(null).cancel());
+          throw const ProviderException(
+            'YouTube Music вернул неполный диапазон аудио',
+          );
+        }
+      }
+      final expected = range != null ? range.end - range.start + 1 : null;
+      var chunkBytes = 0;
+      await for (final chunk in response.stream) {
+        chunkBytes += chunk.length;
+        received += chunk.length;
+        if (received > _maxTrackBytes) {
+          throw const ProviderException('Аудиофайл слишком большой');
+        }
+        yield chunk;
+      }
+      if (chunkBytes == 0) {
+        throw const ProviderException('YouTube Music вернул пустой аудиопоток');
+      }
+      if (expected != null && chunkBytes != expected) {
+        throw const ProviderException('YouTube Music: аудиопоток оборван');
+      }
+      if (response.statusCode == 200) {
+        if (total == null) total = received;
+        break;
+      }
+      offset += chunkBytes;
+      refreshedForChunk = false;
+    }
+    if (received == 0) {
+      throw const ProviderException('YouTube Music вернул пустой аудиопоток');
+    }
+  }
+
+  static ({int start, int end, int? total})? _parseContentRange(
+    String? header,
+  ) {
+    final match = RegExp(
+      r'^bytes\s+(\d+)-(\d+)/(\d+|\*)$',
+    ).firstMatch((header ?? '').trim());
+    if (match == null) return null;
+    final start = int.tryParse(match.group(1)!);
+    final end = int.tryParse(match.group(2)!);
+    if (start == null || end == null || end < start) return null;
+    final total = match.group(3) == '*' ? null : int.tryParse(match.group(3)!);
+    if (match.group(3) != '*' && total == null) return null;
+    return (start: start, end: end, total: total);
+  }
 
   // ----------------------------------------------------------------- Yandex
 
@@ -1334,10 +1629,43 @@ class ProviderResolver {
     final text = value.replaceAll('\u0000', '').trim();
     return text.isEmpty ? null : text;
   }
+
+  static String? _cleanYoutubeAuthor(Object? value) {
+    final text = _clean(value);
+    if (text == null) return null;
+    final cleaned = text
+        .replaceFirst(RegExp(r'\s+-\s+Topic$', caseSensitive: false), '')
+        .trim();
+    return cleaned.isEmpty ? text : cleaned;
+  }
 }
 
 class _FetchFailure {
   const _FetchFailure(this.error, this.stack);
   final Object error;
   final StackTrace stack;
+}
+
+class _YoutubeFormat {
+  const _YoutubeFormat({
+    required this.url,
+    required this.headers,
+    required this.mimeType,
+    required this.extension,
+    required this.itag,
+    required this.contentLength,
+    required this.lastModified,
+    required this.audioTrack,
+    required this.score,
+  });
+
+  final Uri url;
+  final Map<String, String> headers;
+  final String mimeType;
+  final String extension;
+  final String itag;
+  final int? contentLength;
+  final String lastModified;
+  final String audioTrack;
+  final int score;
 }

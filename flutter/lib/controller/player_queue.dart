@@ -61,17 +61,6 @@ mixin _PlayerQueue on _ControllerCore, _Library {
       } else if (!online) {
         throw StateError('Офлайн: доступны только скачанные треки');
       } else if (latest.providerLink != null) {
-        if (recentCacheLimit == 0) {
-          final media = await providerResolver.resolve(latest);
-          final ready = media.track.copyWith(
-            album: latest.album.isNotEmpty ? latest.album : media.track.album,
-            artwork: latest.artwork ?? media.track.artwork,
-            durationMs: latest.durationMs > 0
-                ? latest.durationMs
-                : media.track.durationMs,
-          );
-          return _ReadyAudio(ready, media.url.toString(), media.headers);
-        }
         latest = await _downloadProvider(latest, cached: true);
       } else {
         throw StateError('«${latest.title}» нет в вашей библиотеке');

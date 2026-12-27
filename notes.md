@@ -1177,3 +1177,35 @@ applicable, and focused source-failure regression independently verifies guard.
   Bot API 50 MB limit and kept at /tmp/Oleniy-Music-1.4.2-universal.apk.
   No physical device/emulator attached; install/native playback not rechecked
   on hardware.
+
+## 2026-12-27 — YouTube Music 403 fix: bounded Range + IOS_PRODUCER/VISIONOS (omp)
+- Repro & root cause: googlevideo URLs with `rqh=1` return 403 without a bounded
+  `Range: bytes=a-b` (no Range / `bytes=0-` / oversized ranges fail); regular
+  IOS/ANDROID/ANDROID_VR clients without GVS PO token serve only first ~60 s of
+  music tracks (offset >~60 s always 403, even fresh URL/visitorData); local
+  yt-dlp 2026.03.17 failed the same way. Verified current yt-dlp (2026.12.12)
+  default clients: IOS_PRODUCER (header 92) returns full-length plain m4a audio
+  URLs for tested tracks; VISIONOS (header 101) does after retrying with
+  `visitorData` from the first response.
+- Changed `ProviderResolver`: client chain `IOS_PRODUCER → VISIONOS → IOS →
+  ANDROID → ANDROID_VR` with visitorData retry and `playbackContext`;
+  `_openYoutubeRangeStream` downloads 1 MiB bounded Range chunks, validates
+  206/Content-Range/length, renews URL on 403 keeping same itag/MIME/len/
+  lastModified/audioTrack, halves chunk size down to 64 KiB if edge rejects
+  range; Topic suffix stripped from URL-lookup authors. `_resolveAudio` always
+  caches provider tracks into encrypted `.opv` before playback (with cache
+  limit 0 only current track stays cached until switch/relaunch).
+- Version bumped to 1.4.3+26 (AppUpdates.currentBuild 26; app_updates_test
+  future fixture 1.4.4+27). Per-change doc `docs/changes/06-youtube-range-403-fix.md`.
+- Verification: dart format 85 files/0 changed; flutter analyze 0 errors/warnings
+  (83 info); flutter test 435 passed, 3 skipped, 0 failed. Real smoke: full
+  `Jb6gcoR266U` (6,953,417 bytes, 429.53 s AAC) and `Kx7B-XvmFtE` (3,309,731
+  bytes, 204.35 s AAC) downloaded via ProviderResolver and ffprobe-validated.
+  Yandex API returned 451 during retry smoke (rate/region); unit fallback tests
+  cover it.
+- APK: `flutter build apk --release --target-platform android-arm64` 44,500,049
+  bytes sha256 9d33ea82a59b717f27cf81aafa3c44d9147a5694703cfd4eb4923fe595a52e12;
+  aapt2 dev.oleniy.music 1.4.3+26 minSdk 26/targetSdk 36; apksigner v2 Verified;
+  verify-media-apk PASS. Sent to Telegram (message 195), saved
+  `/home/vlad/Downloads/OleniyMusic-1.4.3+26-arm64.apk`. No device/emulator
+  install tested.

@@ -206,7 +206,9 @@ void main() {
             final body = jsonDecode(request.body) as Map<String, dynamic>;
             expect(body['videoId'], _youtubeId);
             final client = (body['context'] as Map)['client'] as Map;
-            expect(client['clientName'], 'IOS');
+            expect(client['clientName'], 'IOS_PRODUCER');
+            expect(_header(request, 'x-youtube-client-name'), '92');
+            expect(body['playbackContext'], isNotNull);
             return _json(_youtubeDetails());
           }),
         );
@@ -232,21 +234,36 @@ void main() {
       },
     );
 
-    test('falls back to the next YouTube client and prefers m4a audio', () async {
+    test('falls back to VISIONOS with visitor data and prefers m4a audio', () async {
       final calls = <String>[];
+      final visitors = <String>[];
       final resolver = ProviderResolver(
         client: MockClient((request) async {
           if (request.url.host == 'music.youtube.com') {
             final name = _header(request, 'x-youtube-client-name') ?? '';
             calls.add(name);
-            if (name == '5') {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            final client = (body['context'] as Map)['client'] as Map;
+            final visitor = client['visitorData'];
+            visitors.add('${visitor ?? ''}');
+            if (name == '92') {
+              return _json({
+                'playabilityStatus': {
+                  'status': 'ERROR',
+                  'reason': 'Unavailable for this client',
+                },
+              });
+            }
+            if (visitor == null) {
               return _json({
                 'playabilityStatus': {
                   'status': 'LOGIN_REQUIRED',
                   'reason': 'Sign in to confirm you’re not a bot',
                 },
+                'responseContext': {'visitorData': 'vision-visitor'},
               });
             }
+            expect(_header(request, 'x-goog-visitor-id'), 'vision-visitor');
             return _json({
               ..._youtubeDetails(title: 'Artist - Song'),
               'streamingData': {
@@ -261,7 +278,7 @@ void main() {
                     'itag': 251,
                     'mimeType': 'audio/webm; codecs="opus"',
                     'bitrate': 130000,
-                    'contentLength': '1000',
+                    'contentLength': '2',
                     'url':
                         'https://rr1---sn-a.googlevideo.com/videoplayback?itag=251',
                   },
@@ -269,7 +286,7 @@ void main() {
                     'itag': 140,
                     'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
                     'bitrate': 128000,
-                    'contentLength': '2000',
+                    'contentLength': '4',
                     'url':
                         'https://rr1---sn-b.googlevideo.com/videoplayback?itag=140',
                   },
@@ -292,8 +309,13 @@ void main() {
             });
           }
           if (request.url.host == 'rr1---sn-b.googlevideo.com') {
-            expect(_header(request, 'user-agent'), contains('youtube'));
-            return http.Response.bytes([1, 2, 3, 4], 200);
+            expect(_header(request, 'user-agent'), contains('Safari'));
+            expect(_header(request, 'range'), 'bytes=0-3');
+            return http.Response.bytes(
+              [1, 2, 3, 4],
+              206,
+              headers: {'content-range': 'bytes 0-3/4', 'content-length': '4'},
+            );
           }
           return _json({}, status: 404);
         }),
@@ -311,13 +333,246 @@ void main() {
 
       final stream = await resolver.resolve(track);
 
-      expect(calls, ['5', '3']);
+      expect(calls, ['92', '101', '101']);
+      expect(visitors, ['', '', 'vision-visitor']);
       expect(stream.extension, '.m4a');
-      expect(stream.contentLength, 2000);
+      expect(stream.contentLength, 4);
       expect(stream.url.host, 'rr1---sn-b.googlevideo.com');
       expect(stream.track.title, 'Song');
       expect(stream.track.artist, 'Artist');
       expect((await stream.open().toList()).expand((c) => c), [1, 2, 3, 4]);
+    });
+
+    test('downloads YouTube audio in bounded Range chunks', () async {
+      final ranges = <String>[];
+      Stream<List<int>>? captured;
+      final resolver = ProviderResolver(
+        youtubeChunkSize: 4,
+        client: MockClient((request) async {
+          if (request.url.host == 'music.youtube.com') {
+            return _json({
+              ..._youtubeDetails(),
+              'streamingData': {
+                'adaptiveFormats': [
+                  {
+                    'itag': 140,
+                    'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+                    'bitrate': 128000,
+                    'contentLength': '10',
+                    'lastModified': '1234',
+                    'url': 'https://rr1---sn-range.googlevideo.com/audio',
+                  },
+                ],
+              },
+            });
+          }
+          if (request.url.host == 'rr1---sn-range.googlevideo.com') {
+            final range = _header(request, 'range') ?? '';
+            ranges.add(range);
+            final match = RegExp(r'^bytes=(\d+)-(\d+)$').firstMatch(range);
+            expect(match, isNotNull);
+            final start = int.parse(match!.group(1)!);
+            final end = int.parse(match.group(2)!);
+            expect(end - start + 1, lessThanOrEqualTo(4));
+            return http.Response.bytes(
+              [for (var i = start; i <= end; i++) i],
+              206,
+              headers: {
+                'content-range': 'bytes $start-$end/10',
+                'content-length': '${end - start + 1}',
+              },
+            );
+          }
+          return _json({}, status: 404);
+        }),
+      );
+      addTearDown(resolver.dispose);
+      const track = Track(
+        id: 'youtube:$_youtubeId',
+        title: 'Song',
+        artist: 'Artist',
+        source: 'https://music.youtube.com/watch?v=$_youtubeId',
+        sourceProvider: 'youtube',
+        kind: 'discovery',
+        remoteId: _youtubeId,
+      );
+      final stream = await resolver.resolve(track);
+      captured = stream.open();
+      final chunks = await captured.toList();
+
+      expect(ranges, ['bytes=0-3', 'bytes=4-7', 'bytes=8-9']);
+      expect(chunks.expand((c) => c).toList(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    });
+
+    test('shrinks the Range when the edge rejects large chunks', () async {
+      final ranges = <String>[];
+      var playerCalls = 0;
+      final resolver = ProviderResolver(
+        youtubeChunkSize: 4,
+        client: MockClient((request) async {
+          if (request.url.host == 'music.youtube.com') {
+            playerCalls++;
+            return _json({
+              ..._youtubeDetails(),
+              'streamingData': {
+                'adaptiveFormats': [
+                  {
+                    'itag': 140,
+                    'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+                    'bitrate': 128000,
+                    'contentLength': '8',
+                    'url': 'https://rr1---sn-shrink.googlevideo.com/audio',
+                  },
+                ],
+              },
+            });
+          }
+          final range = _header(request, 'range') ?? '';
+          ranges.add(range);
+          final match = RegExp(r'^bytes=(\d+)-(\d+)$').firstMatch(range);
+          expect(match, isNotNull);
+          final start = int.parse(match!.group(1)!);
+          final end = int.parse(match.group(2)!);
+          if (end - start + 1 > 2) return http.Response('denied', 403);
+          return http.Response.bytes(
+            [for (var i = start; i <= end; i++) i],
+            206,
+            headers: {
+              'content-range': 'bytes $start-$end/8',
+              'content-length': '${end - start + 1}',
+            },
+          );
+        }),
+      );
+      addTearDown(resolver.dispose);
+      const track = Track(
+        id: 'youtube:$_youtubeId',
+        title: 'Song',
+        artist: 'Artist',
+        source: 'https://music.youtube.com/watch?v=$_youtubeId',
+        sourceProvider: 'youtube',
+        kind: 'discovery',
+        remoteId: _youtubeId,
+      );
+      final stream = await resolver.resolve(track);
+      final bytes = await stream.open().expand((c) => c).toList();
+
+      expect(playerCalls, greaterThanOrEqualTo(2));
+      expect(ranges, contains('bytes=0-3'));
+      expect(ranges, contains('bytes=0-1'));
+      expect(bytes, [0, 1, 2, 3, 4, 5, 6, 7]);
+    });
+
+    test(
+      'renews a rejected YouTube range URL and continues the same file',
+      () async {
+        var playerCalls = 0;
+        final hosts = <String>[];
+        final resolver = ProviderResolver(
+          youtubeChunkSize: 4,
+          client: MockClient((request) async {
+            if (request.url.host == 'music.youtube.com') {
+              playerCalls++;
+              final host = playerCalls == 1
+                  ? 'first.googlevideo.com'
+                  : 'second.googlevideo.com';
+              return _json({
+                ..._youtubeDetails(),
+                'streamingData': {
+                  'adaptiveFormats': [
+                    {
+                      'itag': 140,
+                      'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+                      'bitrate': 128000,
+                      'contentLength': '8',
+                      'lastModified': '7777',
+                      'url': 'https://$host/audio',
+                    },
+                  ],
+                },
+              });
+            }
+            hosts.add(request.url.host);
+            if (request.url.host == 'first.googlevideo.com') {
+              return http.Response('denied', 403);
+            }
+            final match = RegExp(
+              r'^bytes=(\d+)-(\d+)$',
+            ).firstMatch(_header(request, 'range') ?? '');
+            expect(match, isNotNull);
+            final start = int.parse(match!.group(1)!);
+            final end = int.parse(match.group(2)!);
+            return http.Response.bytes(
+              [for (var i = 0; i < end - start + 1; i++) 10 + start + i],
+              206,
+              headers: {
+                'content-range': 'bytes $start-$end/8',
+                'content-length': '${end - start + 1}',
+              },
+            );
+          }),
+        );
+        addTearDown(resolver.dispose);
+        const track = Track(
+          id: 'youtube:$_youtubeId',
+          title: 'Song',
+          artist: 'Artist',
+          source: 'https://music.youtube.com/watch?v=$_youtubeId',
+          sourceProvider: 'youtube',
+          kind: 'discovery',
+          remoteId: _youtubeId,
+        );
+        final stream = await resolver.resolve(track);
+        final bytes = await stream.open().expand((c) => c).toList();
+
+        expect(playerCalls, greaterThanOrEqualTo(2));
+        expect(hosts, contains('first.googlevideo.com'));
+        expect(hosts, contains('second.googlevideo.com'));
+        expect(bytes, [10, 11, 12, 13, 14, 15, 16, 17]);
+      },
+    );
+
+    test('does not mix a refreshed URL for a different file', () async {
+      var playerCalls = 0;
+      final resolver = ProviderResolver(
+        youtubeChunkSize: 4,
+        client: MockClient((request) async {
+          if (request.url.host == 'music.youtube.com') {
+            playerCalls++;
+            return _json({
+              ..._youtubeDetails(),
+              'streamingData': {
+                'adaptiveFormats': [
+                  {
+                    'itag': 140,
+                    'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+                    'bitrate': 128000,
+                    'contentLength': playerCalls == 1 ? '8' : '9',
+                    'lastModified': '7777',
+                    'url': 'https://rr1---sn-mismatch.googlevideo.com/audio',
+                  },
+                ],
+              },
+            });
+          }
+          return http.Response('denied', 403);
+        }),
+      );
+      addTearDown(resolver.dispose);
+      const track = Track(
+        id: 'youtube:$_youtubeId',
+        title: 'Song',
+        artist: 'Artist',
+        source: 'https://music.youtube.com/watch?v=$_youtubeId',
+        sourceProvider: 'youtube',
+        kind: 'discovery',
+        remoteId: _youtubeId,
+      );
+      final stream = await resolver.resolve(track);
+      await _expectProviderError(
+        () => stream.open().toList(),
+        'YouTube Music отказал в доступе к аудио (HTTP 403)',
+      );
     });
 
     test('rejects unavailable video', () async {
