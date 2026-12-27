@@ -30,8 +30,29 @@ mixin _CatalogSearch on _ControllerCore {
       catalogNextOffset = null;
       discovery = const DiscoverySearch();
       discoveryError = null;
+      linkTrack = null;
+      linkError = null;
     }
     notifyListeners();
+    if (!more && ProviderResolver.looksLikeUrl(query)) {
+      try {
+        final track = await providerResolver.lookup(query);
+        if (revision != _catalogRevision) return;
+        linkTrack = track;
+      } on ProviderException catch (error) {
+        if (revision == _catalogRevision) linkError = error.toString();
+      } catch (_) {
+        if (revision == _catalogRevision) {
+          linkError = 'Не удалось получить трек по ссылке';
+        }
+      } finally {
+        if (revision == _catalogRevision) {
+          catalogBusy = false;
+          notifyListeners();
+        }
+      }
+      return;
+    }
     final cards = !more && query.trim().isNotEmpty
         ? _searchDiscovery(query, revision)
         : null;

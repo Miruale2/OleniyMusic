@@ -33,7 +33,7 @@ mixin _CatalogPage on _ShellState {
         : c.tracks
               .where(
                 (t) =>
-                    t.kind != 'discovery' &&
+                    (t.kind != 'discovery' || t.localPath != null) &&
                     '${t.artist} ${t.title} ${t.album}'.toLowerCase().contains(
                       query,
                     ),
@@ -44,6 +44,13 @@ mixin _CatalogPage on _ShellState {
     // The chips are hidden without a query, so the chosen one must not apply.
     final selected = searching ? searchKind : 0;
     bool show(int kind) => searching && (selected == 0 || selected == kind);
+    final link = c.linkTrack;
+    final linkMatches =
+        searching &&
+        link != null &&
+        (selected == 0 ||
+            (selected == 1 && link.id.startsWith('yandex:')) ||
+            (selected == 2 && link.id.startsWith('youtube:')));
     Widget section(Widget child) => SliverPadding(
       padding: EdgeInsets.symmetric(horizontal: inset, vertical: 8),
       sliver: SliverToBoxAdapter(child: child),
@@ -53,6 +60,8 @@ mixin _CatalogPage on _ShellState {
     final nothingFound =
         searching &&
         (selected != 0 || local.isEmpty) &&
+        !linkMatches &&
+        c.linkError == null &&
         !c.catalogBusy &&
         (!show(1) || c.catalogError == null && c.catalogTracks.isEmpty) &&
         (!show(2) || c.discoveryError == null && found.tracks.isEmpty);
@@ -62,7 +71,9 @@ mixin _CatalogPage on _ShellState {
       slivers: [
         if (query.isEmpty) ...[
           section(
-            const Text('Поиск в библиотеке, Яндекс Музыке и YouTube Music'),
+            const Text(
+              'Поиск по каталогам или ссылке: YouTube Music, Яндекс Музыка, SoundCloud',
+            ),
           ),
           if (c.recent.isNotEmpty) ...[
             heading('Недавно слушали'),
@@ -94,6 +105,11 @@ mixin _CatalogPage on _ShellState {
             ),
           ),
         if (c.catalogBusy) section(const LinearProgressIndicator()),
+        if (searching && c.linkError != null) section(Text(c.linkError!)),
+        if (linkMatches) ...[
+          heading('По ссылке'),
+          trackSliver([link], inset),
+        ],
         if (selected == 0 && local.isNotEmpty) ...[
           heading('В библиотеке'),
           trackSliver(local, inset),

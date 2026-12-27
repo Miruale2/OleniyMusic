@@ -376,62 +376,82 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   onTap: _starting == null ? () => _play(track) : null,
-                  trailing: PopupMenuButton<String>(
-                    tooltip: 'Действия с треком',
-                    onSelected: (action) async {
-                      if (action == 'artist') {
-                        openArtist(
-                          context,
-                          c,
-                          track.artist,
-                          id: track.artistId,
-                        );
-                      }
-                      if (action == 'favorite') await c.favorite(track);
-                      if (action == 'album') {
-                        try {
-                          final metadata =
-                              await c.enrichMetadata(track) ?? track;
-                          if (!context.mounted) return;
-                          if (metadata.album.isEmpty) {
-                            _showError('Альбом для этого трека не найден');
-                            return;
-                          }
-                          openAlbum(
-                            context,
-                            c,
-                            Album(
-                              id: metadata.albumId.isEmpty
-                                  ? 'library:${metadata.artist}|${metadata.album}'
-                                  : metadata.albumId,
-                              title: metadata.album,
-                              artist: metadata.artist,
-                              artwork: metadata.artwork,
+                  trailing: c.loadingTrackId == track.id
+                      ? const SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : PopupMenuButton<String>(
+                          tooltip: 'Действия с треком',
+                          onSelected: (action) async {
+                            if (action == 'artist') {
+                              openArtist(
+                                context,
+                                c,
+                                track.artist,
+                                id: track.artistId,
+                              );
+                            }
+                            if (action == 'favorite') await c.favorite(track);
+                            if (action == 'download') await c.download(track);
+                            if (action == 'album') {
+                              try {
+                                final metadata =
+                                    await c.enrichMetadata(track) ?? track;
+                                if (!context.mounted) return;
+                                if (metadata.album.isEmpty) {
+                                  _showError(
+                                    'Альбом для этого трека не найден',
+                                  );
+                                  return;
+                                }
+                                openAlbum(
+                                  context,
+                                  c,
+                                  Album(
+                                    id: metadata.albumId.isEmpty
+                                        ? 'library:${metadata.artist}|${metadata.album}'
+                                        : metadata.albumId,
+                                    title: metadata.album,
+                                    artist: metadata.artist,
+                                    artwork: metadata.artwork,
+                                  ),
+                                );
+                              } catch (e) {
+                                _showError(e.toString());
+                              }
+                            }
+                          },
+                          itemBuilder: (_) => [
+                            PopupMenuItem(
+                              value: 'favorite',
+                              child: Text(
+                                track.liked
+                                    ? 'Убрать из избранного'
+                                    : 'В избранное',
+                              ),
                             ),
-                          );
-                        } catch (e) {
-                          _showError(e.toString());
-                        }
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: 'favorite',
-                        child: Text(
-                          track.liked ? 'Убрать из избранного' : 'В избранное',
+                            if (track.artist.isNotEmpty)
+                              const PopupMenuItem(
+                                value: 'artist',
+                                child: Text('Перейти к исполнителю'),
+                              ),
+                            const PopupMenuItem(
+                              value: 'album',
+                              child: Text('Открыть альбом'),
+                            ),
+                            if (track.providerLink != null &&
+                                (track.localPath == null || track.cached))
+                              PopupMenuItem(
+                                value: 'download',
+                                child: Text(
+                                  track.cached
+                                      ? 'Сохранить для офлайн'
+                                      : 'Скачать для офлайн',
+                                ),
+                              ),
+                          ],
                         ),
-                      ),
-                      if (track.artist.isNotEmpty)
-                        const PopupMenuItem(
-                          value: 'artist',
-                          child: Text('Перейти к исполнителю'),
-                        ),
-                      const PopupMenuItem(
-                        value: 'album',
-                        child: Text('Открыть альбом'),
-                      ),
-                    ],
-                  ),
                 );
               },
             ),

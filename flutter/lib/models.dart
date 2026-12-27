@@ -24,6 +24,8 @@ class Track {
       ? 'Яндекс Музыка'
       : id.startsWith('youtube:')
       ? 'YouTube Music'
+      : id.startsWith('soundcloud:')
+      ? 'SoundCloud'
       : null;
   Uri? get providerLink {
     if (kind != 'discovery') return null;
@@ -32,6 +34,16 @@ class Track {
     if (id == 'youtube:$remoteId' &&
         RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(remoteId))
       return Uri.https('music.youtube.com', '/watch', {'v': remoteId});
+    if (id == 'soundcloud:$remoteId') {
+      final uri = Uri.tryParse(source);
+      if (uri != null &&
+          uri.scheme == 'https' &&
+          uri.userInfo.isEmpty &&
+          (uri.host == 'soundcloud.com' ||
+              uri.host.endsWith('.soundcloud.com'))) {
+        return uri;
+      }
+    }
     return null;
   }
 
@@ -41,6 +53,7 @@ class Track {
       'server' => switch (sourceProvider) {
         'yandex' => 'Яндекс Музыка',
         'youtube' => 'YouTube Music',
+        'soundcloud' => 'SoundCloud',
         'zip' => 'ZIP-архив',
         _ => '',
       },

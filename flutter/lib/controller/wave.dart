@@ -5,7 +5,7 @@ mixin _Wave on _ControllerCore, _Library {
   List<Track> get _playableLibrary => tracks
       .where(
         (t) =>
-            t.kind != 'discovery' &&
+            (t.kind != 'discovery' || t.localPath != null) &&
             t.kind != 'demo' &&
             t.status == 'ready' &&
             (!offlineOnly || t.localPath != null) &&
@@ -221,7 +221,7 @@ mixin _Wave on _ControllerCore, _Library {
             continue;
           if (!_waveEligible(track) ||
               track.id == current?.id ||
-              track.kind == 'discovery' ||
+              (track.kind == 'discovery' && track.localPath == null) ||
               track.kind == 'demo' ||
               track.status != 'ready' ||
               !recordings.add(Recommendations.recordingKey(track)) ||

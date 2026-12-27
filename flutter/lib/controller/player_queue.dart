@@ -2,30 +2,47 @@ part of '../controller.dart';
 
 /// Source resolution, the play queue and next-track preparation.
 mixin _PlayerQueue on _ControllerCore, _Library {
-  @override
-  Future<Track> resolveDiscovery(Track track) async {
-    if (!online) throw StateError('Офлайн: доступны только скачанные треки');
+  Future<Track?> _findLibraryMatch(Track track) async {
     for (final candidate in tracks.where(
-      (t) => t.kind != 'discovery' && MusicMetadata.sameRecording(t, track),
+      (t) =>
+          (t.kind != 'discovery' || t.localPath != null) &&
+          (t.id == track.id || MusicMetadata.sameRecording(t, track)),
     )) {
+      if (candidate.id == track.id &&
+          candidate.kind == 'discovery' &&
+          candidate.localPath == null) {
+        continue;
+      }
       final local = candidate.localPath;
       if (local != null && await File(local).exists()) {
         return candidate.copyWith(
-          album: track.album,
+          album: track.album.isNotEmpty ? track.album : candidate.album,
           artwork: track.artwork ?? candidate.artwork,
-          albumId: track.albumId,
+          albumId: track.albumId.isNotEmpty ? track.albumId : candidate.albumId,
         );
       }
+      if (candidate.id == track.id) continue;
       if (candidate.status == 'ready' &&
           (candidate.kind == 'demo' ||
               (candidate.kind == 'server' &&
                   candidate.scope == session?.scope))) {
         return candidate.copyWith(
-          album: track.album,
+          album: track.album.isNotEmpty ? track.album : candidate.album,
           artwork: track.artwork ?? candidate.artwork,
-          albumId: track.albumId,
+          albumId: track.albumId.isNotEmpty ? track.albumId : candidate.albumId,
         );
       }
+    }
+    return null;
+  }
+
+  @override
+  Future<Track> resolveDiscovery(Track track) async {
+    if (!online) throw StateError('Офлайн: доступны только скачанные треки');
+    final match = await _findLibraryMatch(track);
+    if (match != null) return match;
+    if (track.providerLink != null) {
+      return _downloadProvider(track, cached: true);
     }
     throw StateError('«${track.title}» нет в вашей библиотеке');
   }
@@ -35,8 +52,30 @@ mixin _PlayerQueue on _ControllerCore, _Library {
     if (latest.scope != 'device' && latest.scope != session?.scope) {
       throw StateError('Войдите в аккаунт владельца трека');
     }
-    if (latest.kind == 'discovery') {
-      latest = await resolveDiscovery(latest);
+    final localPath = latest.localPath;
+    final hasLocal = localPath != null && await File(localPath).exists();
+    if (!hasLocal && latest.kind == 'discovery') {
+      final match = online ? await _findLibraryMatch(latest) : null;
+      if (match != null) {
+        latest = match;
+      } else if (!online) {
+        throw StateError('Офлайн: доступны только скачанные треки');
+      } else if (latest.providerLink != null) {
+        if (recentCacheLimit == 0) {
+          final media = await providerResolver.resolve(latest);
+          final ready = media.track.copyWith(
+            album: latest.album.isNotEmpty ? latest.album : media.track.album,
+            artwork: latest.artwork ?? media.track.artwork,
+            durationMs: latest.durationMs > 0
+                ? latest.durationMs
+                : media.track.durationMs,
+          );
+          return _ReadyAudio(ready, media.url.toString(), media.headers);
+        }
+        latest = await _downloadProvider(latest, cached: true);
+      } else {
+        throw StateError('«${latest.title}» нет в вашей библиотеке');
+      }
     }
     if (latest.status != 'ready' && latest.localPath == null) {
       throw StateError('Трек ещё обрабатывается на сервере');
@@ -75,47 +114,9 @@ mixin _PlayerQueue on _ControllerCore, _Library {
     return _ReadyAudio(latest, source, headers);
   }
 
-  /// External apps may only open from an explicit tap, never from auto-advance.
+  /// Tapping a provider result plays it in-app and caches its audio.
   Future<bool> selectTrack(Track track, List<Track> items) async {
-    final link = track.providerLink;
-    if (link == null) return play(track, items);
-    final revision = _playRevision;
-    final account = _sessionRevision;
-    bool valid() =>
-        !_closed &&
-        !_accountChanging &&
-        revision == _playRevision &&
-        account == _sessionRevision;
-    try {
-      final match = await resolveDiscovery(track);
-      if (!valid()) return false;
-      final playable = <String, Track>{};
-      for (final entry in items) {
-        if (entry.id == track.id) {
-          playable[match.id] = match;
-          continue;
-        }
-        final existing = tracks
-            .where(
-              (t) =>
-                  t.kind != 'discovery' &&
-                  (t.localPath != null ||
-                      t.kind == 'server' && t.status == 'ready') &&
-                  MusicMetadata.sameRecording(t, entry),
-            )
-            .firstOrNull;
-        if (existing != null) playable[existing.id] = existing;
-      }
-      return await play(match, playable.values.toList());
-    } on StateError {
-      if (!valid() || !online) return false;
-      try {
-        if (await launchUrl(link, mode: LaunchMode.externalApplication))
-          return true;
-      } catch (_) {}
-      report(StateError('Не удалось открыть ${track.providerName}'));
-      return false;
-    }
+    return play(track, items);
   }
 
   @override
@@ -302,6 +303,10 @@ mixin _PlayerQueue on _ControllerCore, _Library {
       }
     }
     final candidate = queue[next];
+    if (candidate.kind == 'discovery' &&
+        (_tracksById[candidate.id]?.localPath == null)) {
+      return;
+    }
     if (offlineOnly && candidate.localPath == null ||
         candidate.status != 'ready' && candidate.localPath == null ||
         waveActive && !_waveEligible(candidate))

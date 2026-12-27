@@ -90,6 +90,14 @@ mixin _TrackList on _ShellState {
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (c.loadingTrackId == track.id)
+                const Padding(
+                  padding: EdgeInsets.only(right: 6),
+                  child: SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
               if (track.localPath != null)
                 const Padding(
                   padding: EdgeInsets.only(right: 6),
@@ -152,10 +160,15 @@ mixin _TrackList on _ShellState {
                     value: 'playlist',
                     child: Text('Добавить в плейлист'),
                   ),
-                  if (track.localPath == null && track.kind == 'server')
-                    const PopupMenuItem(
+                  if ((track.kind == 'server' || track.providerLink != null) &&
+                      (track.localPath == null || track.cached))
+                    PopupMenuItem(
                       value: 'download',
-                      child: Text('Скачать для офлайн'),
+                      child: Text(
+                        track.cached
+                            ? 'Сохранить для офлайн'
+                            : 'Скачать для офлайн',
+                      ),
                     ),
                   if (playlist != null && c.canEditPlaylist(playlist))
                     const PopupMenuItem(

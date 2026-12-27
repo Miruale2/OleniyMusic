@@ -195,7 +195,7 @@ class _MusicShellState extends _ShellState
               controller: search,
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
-                hintText: 'Трек, исполнитель или альбом',
+                hintText: 'Трек, исполнитель, альбом или ссылка',
                 hintMaxLines: 1,
                 suffixIcon: search.text.isEmpty
                     ? null

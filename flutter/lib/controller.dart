@@ -12,7 +12,6 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'models.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'services/api_client.dart';
 import 'services/artwork_cache.dart';
 import 'services/deezer.dart';
@@ -26,6 +25,7 @@ import 'services/torrents.dart';
 import 'services/library_store.dart';
 import 'services/session_vault.dart';
 import 'services/playback.dart';
+import 'services/provider_resolver.dart';
 import 'services/public_catalog.dart';
 
 part 'controller/account.dart';
@@ -50,8 +50,10 @@ abstract class _ControllerCore extends ChangeNotifier {
     Recommendations? recommendations,
     ApiClient? api,
     FlutterSecureStorage? secureStorage,
+    ProviderResolver? providerResolver,
     this.requireAccount = true,
   }) : api = api ?? ApiClient(),
+       _injectedProviderResolver = providerResolver,
        _secure =
            secureStorage ??
            const FlutterSecureStorage(
@@ -80,6 +82,10 @@ abstract class _ControllerCore extends ChangeNotifier {
   Future<void> _stopSession() => playback.releaseSession();
 
   final PublicCatalog catalog;
+  final ProviderResolver? _injectedProviderResolver;
+  ProviderResolver? _providerResolver;
+  ProviderResolver get providerResolver => _providerResolver ??=
+      _injectedProviderResolver ?? ProviderResolver(catalog: catalog);
   final MusicMetadata metadata;
   final Deezer deezer;
   final Recommendations recommendations;
@@ -140,6 +146,9 @@ abstract class _ControllerCore extends ChangeNotifier {
   DiscoverySearch discovery = const DiscoverySearch();
   String? discoveryError;
   String? catalogError;
+  Track? linkTrack;
+  String? linkError;
+  String? loadingTrackId;
   List<Map<String, dynamic>> jobs = [];
   Track? current;
   String? playbackError;
@@ -184,6 +193,7 @@ abstract class _ControllerCore extends ChangeNotifier {
   void _upsert(Track track);
   void _scheduleWaveRetry();
   Future<Track> resolveDiscovery(Track track);
+  Future<Track> _downloadProvider(Track track, {required bool cached});
   Future<bool> play(Track track, List<Track> items, {bool keepWave});
 }
 
@@ -198,6 +208,7 @@ class MusicController extends _ControllerCore
     super.recommendations,
     super.api,
     super.secureStorage,
+    super.providerResolver,
     super.requireAccount,
   });
 
@@ -482,6 +493,7 @@ class MusicController extends _ControllerCore
       metadata.dispose();
       deezer.dispose();
       recommendations.dispose();
+      _providerResolver?.dispose();
       _artworkCache?.dispose();
       try {
         await playback.close();

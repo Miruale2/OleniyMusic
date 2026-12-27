@@ -8,7 +8,7 @@ mixin _HomePage on _ShellState {
     final library = c.tracks
         .where(
           (t) =>
-              t.kind != 'discovery' &&
+              (t.kind != 'discovery' || t.localPath != null) &&
               t.status == 'ready' &&
               (t.kind != 'hitmox' || t.localPath != null),
         )
@@ -243,7 +243,7 @@ class _WaveHero extends StatelessWidget {
         ...c.favorites,
         ...c.tracks,
       ])
-        if (t.kind != 'discovery' &&
+        if ((t.kind != 'discovery' || t.localPath != null) &&
             t.status == 'ready' &&
             (t.kind != 'hitmox' || t.localPath != null))
           t.id: t,
