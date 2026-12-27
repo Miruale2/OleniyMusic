@@ -15,7 +15,7 @@
             android:name="dev.oleniy.oleniy_music.shortcuts.PhoneShortcutActivity"
             android:exported="true"
             android:label="@string/shortcut_phone_label"
-            android:icon="@drawable/shortcut_phone"
+            android:icon="@mipmap/shortcut_phone"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:noHistory="true"
             android:excludeFromRecents="true">
@@ -28,7 +28,7 @@
             android:name="dev.oleniy.oleniy_music.shortcuts.MessagesShortcutActivity"
             android:exported="true"
             android:label="@string/shortcut_messages_label"
-            android:icon="@drawable/shortcut_messages"
+            android:icon="@mipmap/shortcut_messages"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:noHistory="true"
             android:excludeFromRecents="true">
@@ -41,7 +41,7 @@
             android:name="dev.oleniy.oleniy_music.shortcuts.CameraShortcutActivity"
             android:exported="true"
             android:label="@string/shortcut_camera_label"
-            android:icon="@drawable/shortcut_camera"
+            android:icon="@mipmap/shortcut_camera"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:noHistory="true"
             android:excludeFromRecents="true">
@@ -54,7 +54,7 @@
             android:name="dev.oleniy.oleniy_music.shortcuts.BrowserShortcutActivity"
             android:exported="true"
             android:label="@string/shortcut_browser_label"
-            android:icon="@drawable/shortcut_browser"
+            android:icon="@mipmap/shortcut_browser"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:noHistory="true"
             android:excludeFromRecents="true">
