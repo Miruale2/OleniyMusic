@@ -218,6 +218,26 @@ void main() {
     controller.dispose();
   });
 
+  testWidgets('only a denied YouTube track offers the official link', (
+    tester,
+  ) async {
+    controller.current = const Track(
+      id: 'youtube:aaaaaaaaaaa',
+      remoteId: 'aaaaaaaaaaa',
+      kind: 'discovery',
+      title: 'Test',
+      artist: 'Artist',
+      source: '',
+    );
+    controller.playbackError = 'HTTP 403';
+    await _pumpPlayer(tester, controller);
+    expect(find.text('Открыть в YouTube Music'), findsOneWidget);
+    controller.playbackError = null;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('Открыть в YouTube Music'), findsNothing);
+  });
+
   for (final layout in [
     (name: '320px portrait', size: const Size(320, 640), scale: 1.0),
     (name: '320px large font', size: const Size(320, 640), scale: 2.5),

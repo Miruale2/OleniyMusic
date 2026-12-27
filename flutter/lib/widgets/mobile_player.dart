@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
 
+import 'package:url_launcher/url_launcher.dart';
+
 import '../controller.dart';
 import '../models.dart';
 import 'artwork.dart';
@@ -201,6 +203,24 @@ class MobilePlayer extends StatelessWidget {
                               style: TextStyle(color: theme.colorScheme.error),
                             ),
                           ),
+                        ),
+                      if (controller.playbackError?.contains('HTTP 403') ==
+                              true &&
+                          track.providerName == 'YouTube Music' &&
+                          track.providerLink != null)
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.open_in_new),
+                          label: const Text('Открыть в YouTube Music'),
+                          onPressed: () => _run(() async {
+                            if (!await launchUrl(
+                              track.providerLink!,
+                              mode: LaunchMode.externalApplication,
+                            )) {
+                              throw StateError(
+                                'Не удалось открыть YouTube Music',
+                              );
+                            }
+                          }),
                         ),
                       const SizedBox(height: 16),
                       OutlinedButton.icon(

@@ -1303,9 +1303,14 @@ class ProviderResolver {
                 uri.host.endsWith('.googlevideo.com')
             ? 'YouTube Music'
             : 'Сервис';
+        final expires = int.tryParse(uri.queryParameters['expire'] ?? '');
+        final expired =
+            expires != null &&
+            expires > 0 &&
+            expires <= DateTime.now().millisecondsSinceEpoch ~/ 1000;
         throw ProviderException(
           '$service отказал в доступе к аудио (HTTP 403). '
-          'Проверьте доступность трека в официальном приложении.',
+          '${expired ? "Срок ссылки истёк по часам устройства." : "Проверьте доступность трека на сайте сервиса."}',
         );
       }
       throw ProviderException('HTTP ${response.statusCode}');
