@@ -149,6 +149,53 @@ void main() {
 
   group('YouTube Music', () {
     test(
+      'HTTP 403 on metadata stops without retrying or leaking data',
+      () async {
+        var calls = 0;
+        final resolver = ProviderResolver(
+          client: MockClient((_) async {
+            calls++;
+            return http.Response('private response', 403);
+          }),
+        );
+        addTearDown(resolver.dispose);
+        await _expectProviderError(
+          () => resolver.lookup('youtu.be/$_youtubeId'),
+          'отклонил запрос данных трека (HTTP 403)',
+        );
+        expect(calls, 1);
+      },
+    );
+
+    test('HTTP 403 on audio is distinct from metadata denial', () async {
+      final resolver = ProviderResolver(
+        client: MockClient((request) async {
+          if (request.method == 'GET') return http.Response('denied', 403);
+          return _json({
+            ..._youtubeDetails(),
+            'streamingData': {
+              'adaptiveFormats': [
+                {
+                  'itag': 140,
+                  'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+                  'bitrate': 128000,
+                  'url': 'https://test.googlevideo.com/audio',
+                },
+              ],
+            },
+          });
+        }),
+      );
+      addTearDown(resolver.dispose);
+      final track = await resolver.lookup('youtu.be/$_youtubeId');
+      final stream = await resolver.resolve(track);
+      await _expectProviderError(
+        () => stream.open().toList(),
+        'YouTube Music отказал в доступе к аудио (HTTP 403)',
+      );
+    });
+
+    test(
       'lookup reads player metadata and cleans duplicate artist prefix',
       () async {
         final resolver = ProviderResolver(

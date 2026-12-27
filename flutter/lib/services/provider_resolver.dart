@@ -378,6 +378,12 @@ class ProviderResolver {
               )
               .timeout(timeout),
         );
+        if (response.statusCode == 403) {
+          lastError = const ProviderException(
+            'YouTube Music отклонил запрос данных трека (HTTP 403).',
+          );
+          break;
+        }
         if (response.statusCode != 200) {
           lastError = const ProviderException(
             'YouTube Music временно недоступен',
@@ -1291,6 +1297,17 @@ class ProviderResolver {
     );
     if (response.statusCode != 200 && response.statusCode != 206) {
       unawaited(response.stream.listen(null).cancel());
+      if (response.statusCode == 403) {
+        final service =
+            uri.host == 'googlevideo.com' ||
+                uri.host.endsWith('.googlevideo.com')
+            ? 'YouTube Music'
+            : 'Сервис';
+        throw ProviderException(
+          '$service отказал в доступе к аудио (HTTP 403). '
+          'Проверьте доступность трека в официальном приложении.',
+        );
+      }
       throw ProviderException('HTTP ${response.statusCode}');
     }
     var total = 0;
