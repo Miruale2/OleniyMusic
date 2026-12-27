@@ -6,8 +6,12 @@ mixin _FullPlayer on _ShellState {
     final platform = Theme.of(context).platform;
     if (platform == TargetPlatform.android ||
         platform == TargetPlatform.macOS) {
-      Widget player(BuildContext playerContext) => MobilePlayer(
+      Widget player(
+        BuildContext playerContext, {
+        ScrollController? scrollController,
+      }) => MobilePlayer(
         controller: c,
+        scrollController: scrollController,
         onArtist: () {
           final track = c.current;
           Navigator.pop(playerContext);
@@ -40,15 +44,30 @@ mixin _FullPlayer on _ShellState {
           ),
         );
       } else {
+        const minExtent = .42;
         showModalBottomSheet<void>(
           context: context,
           isScrollControlled: true,
           useSafeArea: true,
           showDragHandle: false,
-          builder: (sheetContext) => SizedBox(
-            height: MediaQuery.sizeOf(sheetContext).height * .96,
-            child: player(sheetContext),
-          ),
+          builder: (sheetContext) =>
+              NotificationListener<DraggableScrollableNotification>(
+                onNotification: (notification) {
+                  if (notification.extent <= minExtent + .005 &&
+                      notification.extent < notification.initialExtent) {
+                    Navigator.of(sheetContext).maybePop();
+                  }
+                  return false;
+                },
+                child: DraggableScrollableSheet(
+                  expand: false,
+                  initialChildSize: .96,
+                  minChildSize: minExtent,
+                  maxChildSize: .96,
+                  builder: (context, scrollController) =>
+                      player(context, scrollController: scrollController),
+                ),
+              ),
         );
       }
       return;

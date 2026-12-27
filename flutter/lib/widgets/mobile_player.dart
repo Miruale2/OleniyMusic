@@ -15,6 +15,7 @@ class MobilePlayer extends StatelessWidget {
     required this.onArtist,
     required this.onAlbum,
     required this.onSimilar,
+    this.scrollController,
     super.key,
   });
 
@@ -22,6 +23,7 @@ class MobilePlayer extends StatelessWidget {
   final VoidCallback onArtist;
   final VoidCallback onAlbum;
   final Future<void> Function(Track)? onSimilar;
+  final ScrollController? scrollController;
 
   Future<void> _run(FutureOr<void> Function() action) async {
     try {
@@ -68,6 +70,7 @@ class MobilePlayer extends StatelessWidget {
                 child: SingleChildScrollView(
                   key: const ValueKey('mobile-player-scroll'),
                   padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+                  controller: scrollController,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
