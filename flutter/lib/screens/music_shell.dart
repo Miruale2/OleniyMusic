@@ -1,4 +1,6 @@
+import 'dart:io' show File;
 import 'dart:async';
+import 'dart:math' as math;
 
 // Same Material deprecation info as in main.dart; not repeated per split file.
 // ignore: deprecated_member_use
@@ -9,7 +11,9 @@ import 'package:url_launcher/url_launcher.dart';
 import '../controller.dart';
 import '../models.dart';
 import '../services/app_updates.dart';
-import '../services/public_catalog.dart' show CatalogArtist;
+import '../services/wave_mix.dart';
+import '../services/wave_discovery.dart';
+
 import '../widgets/account_dialog.dart';
 import '../widgets/app_update_scope.dart';
 import '../widgets/artwork.dart';
@@ -41,9 +45,22 @@ abstract class _ShellState extends State<MusicShell>
   String filter = '';
   final search = TextEditingController();
   Playlist? selectedPlaylist;
-  bool showAlbums = false;
+  _LibraryView libraryView = _LibraryView.tracks;
   int searchKind = 0;
   Timer? debounce;
+
+  List<Track> filtered(List<Track> items) {
+    final query = filter.trim().toLowerCase();
+    return query.isEmpty
+        ? items
+        : items
+              .where(
+                (t) => '${t.title} ${t.artist} ${t.album}'
+                    .toLowerCase()
+                    .contains(query),
+              )
+              .toList();
+  }
 
   // Implemented by the page mixins or _MusicShellState.
   void navigate(int value);
@@ -68,19 +85,21 @@ class _MusicShellState extends _ShellState
         _FullPlayer {
   static const labels = [
     'Главная',
-    'Каталог',
+    'Поиск',
     'Библиотека',
     'Избранное',
     'Статистика',
     'Настройки',
+    'Аккаунт',
   ];
   static const icons = [
     Icons.home_outlined,
-    Icons.explore_outlined,
+    Icons.search_rounded,
     Icons.library_music_outlined,
     Icons.favorite_outline,
     Icons.bar_chart,
     Icons.settings_outlined,
+    Icons.person_outline_rounded,
   ];
 
   @override
@@ -126,19 +145,165 @@ class _MusicShellState extends _ShellState
     super.dispose();
   }
 
+  int previousPage = 0;
+  static final _homeTheme = ThemeData(
+    useMaterial3: true,
+    scaffoldBackgroundColor: const Color(0xFF0D0D12),
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: const Color(0xFFBCAEFF),
+      brightness: Brightness.dark,
+      surface: const Color(0xFF0D0D12),
+    ),
+    navigationBarTheme: const NavigationBarThemeData(
+      backgroundColor: Color(0xFF15151C),
+      indicatorColor: Color(0xFF42395C),
+    ),
+  );
+  String previousFilter = '';
+  static const tabs = [0, 2, 3, 6];
+
   @override
   void navigate(int value) {
+    debounce?.cancel();
+    FocusScope.of(context).unfocus();
+    if (value == 1 && page != 1) {
+      previousPage = page;
+      previousFilter = filter;
+    }
+    final returning = page == 1 && value == previousPage;
     setState(() {
       page = value;
-      filter = '';
-      search.clear();
-      selectedPlaylist = null;
+      filter = returning ? previousFilter : '';
+      search.text = filter;
+      searchKind = 0;
+      if (!returning && value != 1) {
+        selectedPlaylist = null;
+        libraryView = _LibraryView.tracks;
+      }
     });
-    if (value == 1 && c.catalogTracks.isEmpty) unawaited(c.searchCatalog(''));
+    if (value == 1) unawaited(c.searchCatalog(''));
+  }
+
+  Widget _header(BuildContext context, bool wide) {
+    if (page == 1) {
+      return Row(
+        children: [
+          BackButton(onPressed: () => navigate(previousPage)),
+          Expanded(
+            child: TextField(
+              key: const ValueKey("catalog-search"),
+              autofocus: true,
+              controller: search,
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: 'Трек, исполнитель, альбом или ссылка',
+                hintMaxLines: 1,
+                suffixIcon: search.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Очистить',
+                        icon: const Icon(Icons.close),
+                        onPressed: () {
+                          search.clear();
+                          setFilter('');
+                        },
+                      ),
+              ),
+              onChanged: setFilter,
+              onSubmitted: (q) {
+                debounce?.cancel();
+                c.searchCatalog(q);
+              },
+            ),
+          ),
+        ],
+      );
+    }
+    return Row(
+      children: [
+        if (page == 0 && !wide) ...[
+          const _BrandIcon(),
+          const SizedBox(width: 7),
+        ],
+        if (!tabs.contains(page) && !wide)
+          BackButton(onPressed: () => navigate(0)),
+        Expanded(
+          child: Text(
+            selectedPlaylist?.title ??
+                (page == 0 && !wide ? 'WaveSound' : labels[page]),
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+              fontWeight: FontWeight.w900,
+              letterSpacing: -.9,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (c.connection == AccountConnection.offline)
+          IconButton(
+            tooltip: 'Нет связи с сервером. Проверить подключение',
+            icon: const Icon(Icons.cloud_off_outlined),
+            onPressed: c.refreshConnection,
+          ),
+        PopupMenuButton<int>(
+          tooltip: 'Меню',
+          icon: const Icon(Icons.more_horiz_rounded),
+          onSelected: (id) {
+            if (id == 8) {
+              showImport();
+            } else if (id == 7) {
+              c.run(c.sync);
+            } else {
+              navigate(id);
+            }
+          },
+          itemBuilder: (_) => [
+            for (final (id, icon, label) in [
+              (8, Icons.add_rounded, 'Добавить музыку'),
+              if (c.session != null)
+                (7, Icons.sync_rounded, 'Синхронизировать'),
+              (4, icons[4], labels[4]),
+              (5, icons[5], labels[5]),
+            ])
+              PopupMenuItem(
+                value: id,
+                enabled: id < 6 || !c.busy,
+                child: Row(
+                  children: [
+                    Icon(icon),
+                    const SizedBox(width: 12),
+                    Text(label),
+                  ],
+                ),
+              ),
+          ],
+        ),
+        IconButton(
+          tooltip: 'Поиск',
+          icon: const Icon(Icons.search_rounded, size: 29),
+          onPressed: () => navigate(1),
+        ),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return PopScope(
+      canPop: page == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) navigate(page == 1 ? previousPage : 0);
+      },
+      child: Theme(
+        data: page == 0 ? _homeTheme : theme,
+        child: Builder(builder: _content),
+      ),
+    );
+  }
+
+  Widget _content(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
     return Shortcuts(
       shortcuts: const <ShortcutActivator, Intent>{
@@ -168,11 +333,11 @@ class _MusicShellState extends _ShellState
                           padding: EdgeInsets.fromLTRB(24, 32, 24, 26),
                           child: Row(
                             children: [
-                              Icon(Icons.forest, size: 30),
+                              _BrandIcon(),
                               SizedBox(width: 12),
                               Expanded(
                                 child: Text(
-                                  'Олений',
+                                  'WaveSound',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -239,48 +404,13 @@ class _MusicShellState extends _ShellState
                       Padding(
                         padding: EdgeInsets.fromLTRB(
                           wide ? 32 : 20,
-                          20,
-                          wide ? 32 : 20,
-                          12,
+                          10,
+                          wide ? 32 : 12,
+                          6,
                         ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                selectedPlaylist?.title ?? labels[page],
-                                style: Theme.of(context).textTheme.headlineSmall
-                                    ?.copyWith(fontWeight: FontWeight.w800),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (!wide)
-                              IconButton(
-                                tooltip: 'Статистика',
-                                onPressed: () => navigate(4),
-                                icon: const Icon(Icons.bar_chart),
-                              ),
-                            if (!wide)
-                              IconButton(
-                                tooltip: 'Настройки',
-                                onPressed: () => navigate(5),
-                                icon: const Icon(Icons.settings_outlined),
-                              ),
-                            if (c.session != null)
-                              IconButton(
-                                tooltip: 'Синхронизировать',
-                                onPressed: c.busy ? null : () => c.run(c.sync),
-                                icon: const Icon(Icons.sync),
-                              ),
-                            IconButton(
-                              tooltip: 'Добавить музыку',
-                              onPressed: c.busy ? null : showImport,
-                              icon: const Icon(Icons.add),
-                            ),
-                          ],
-                        ),
+                        child: _header(context, wide),
                       ),
-                      if (page == 1 || page == 2 || page == 3)
+                      if (page == 2 || page == 3)
                         Padding(
                           padding: EdgeInsets.symmetric(
                             horizontal: wide ? 32 : 20,
@@ -290,9 +420,7 @@ class _MusicShellState extends _ShellState
                             controller: search,
                             decoration: InputDecoration(
                               prefixIcon: const Icon(Icons.search),
-                              hintText: page == 1
-                                  ? 'Трек, исполнитель или альбом'
-                                  : 'Поиск в библиотеке',
+                              hintText: 'Поиск в библиотеке',
                               suffixIcon: search.text.isEmpty
                                   ? null
                                   : IconButton(
@@ -304,9 +432,6 @@ class _MusicShellState extends _ShellState
                                     ),
                             ),
                             onChanged: setFilter,
-                            onSubmitted: page == 1
-                                ? (q) => c.searchCatalog(q)
-                                : null,
                           ),
                         ),
                       if (c.busy)
@@ -320,17 +445,31 @@ class _MusicShellState extends _ShellState
                               ),
                           ],
                         ),
-                      Expanded(child: pageBody(wide)),
-                      if (c.current != null)
+                      Expanded(child: pageBody(context, wide)),
+                      if (c.current != null &&
+                          MediaQuery.viewInsetsOf(context).bottom == 0)
                         PlayerBar(controller: c, onExpand: showPlayer),
-                      if (!wide)
+                      if (!wide &&
+                          page != 1 &&
+                          MediaQuery.viewInsetsOf(context).bottom == 0)
                         NavigationBar(
-                          selectedIndex: page < 4 ? page : 0,
-                          onDestinationSelected: navigate,
+                          height: 66,
+                          elevation: 0,
+                          selectedIndex: tabs.contains(page)
+                              ? tabs.indexOf(page)
+                              : 0,
+                          onDestinationSelected: (index) =>
+                              navigate(tabs[index]),
                           destinations: [
-                            for (var i = 0; i < 4; i++)
+                            for (final i in tabs)
                               NavigationDestination(
                                 icon: Icon(icons[i]),
+                                selectedIcon: Icon(switch (i) {
+                                  0 => Icons.home_rounded,
+                                  2 => Icons.library_music_rounded,
+                                  3 => Icons.favorite_rounded,
+                                  _ => Icons.person_rounded,
+                                }),
                                 label: labels[i],
                               ),
                           ],
@@ -352,6 +491,10 @@ class _MusicShellState extends _ShellState
     });
     if (page == 1) {
       debounce?.cancel();
+      if (value.trim().isEmpty) {
+        c.searchCatalog('');
+        return;
+      }
       debounce = Timer(
         const Duration(milliseconds: 450),
         () => c.searchCatalog(value),
@@ -359,12 +502,31 @@ class _MusicShellState extends _ShellState
     }
   }
 
-  Widget pageBody(bool wide) {
+  Widget pageBody(BuildContext context, bool wide) {
     final inset = wide ? 32.0 : 20.0;
-    if (page == 0) return home(inset);
+    if (page == 0) return home(context, inset);
     if (page == 4) return statistics(inset);
     if (page == 5) return settings(inset);
+    if (page == 6) return accountPage(inset);
     if (page == 1) return catalogPage(inset);
     return libraryPage(inset);
   }
+}
+
+class _BrandIcon extends StatelessWidget {
+  const _BrandIcon();
+
+  @override
+  Widget build(BuildContext context) => ClipOval(
+    child: ColoredBox(
+      color: const Color(0xFF2D2E35),
+      child: Image.asset(
+        'assets/wavesound.png',
+        width: 36,
+        height: 36,
+        cacheWidth: 144,
+        excludeFromSemantics: true,
+      ),
+    ),
+  );
 }

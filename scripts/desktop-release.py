@@ -66,10 +66,10 @@ def installer_definition(stage, output, prefix, version):
         return str(path.resolve()).replace('"', '""')
     return f'''[Setup]
 AppId=dev.oleniy.music
-AppName=Oleniy Music
+AppName=WaveSound
 AppVersion={version}
-DefaultDirName={{localappdata}}\\Programs\\Oleniy Music
-DefaultGroupName=Oleniy Music
+DefaultDirName={{localappdata}}\\Programs\\WaveSound
+DefaultGroupName=WaveSound
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -82,12 +82,12 @@ UninstallDisplayIcon={{app}}\\oleniy_music.exe
 [Files]
 Source: "{quote(stage)}\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
-Name: "{{group}}\\Oleniy Music"; Filename: "{{app}}\\oleniy_music.exe"
-Name: "{{userdesktop}}\\Oleniy Music"; Filename: "{{app}}\\oleniy_music.exe"; Tasks: desktopicon
+Name: "{{group}}\\WaveSound"; Filename: "{{app}}\\oleniy_music.exe"
+Name: "{{userdesktop}}\\WaveSound"; Filename: "{{app}}\\oleniy_music.exe"; Tasks: desktopicon
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 [Run]
-Filename: "{{app}}\\oleniy_music.exe"; Description: "Launch Oleniy Music"; Flags: nowait postinstall skipifsilent
+Filename: "{{app}}\\oleniy_music.exe"; Description: "Launch WaveSound"; Flags: nowait postinstall skipifsilent
 '''
 
 
@@ -100,7 +100,7 @@ def package(bundle, platform, output, iscc=None):
     if list(output.glob(prefix + "*")):
         raise ValueError("Refusing to overwrite packaged desktop files")
     with tempfile.TemporaryDirectory(prefix="oleniy-desktop-") as temporary:
-        stage = Path(temporary) / "Oleniy Music"
+        stage = Path(temporary) / "WaveSound"
         shutil.copytree(bundle, stage, symlinks=True)
         if platform == "windows-x64":
             installation = ("Windows 10/11 x64: run the Setup.exe, or extract the ENTIRE ZIP and open "
@@ -123,11 +123,11 @@ def package(bundle, platform, output, iscc=None):
             shutil.copyfile(ROOT / "flutter/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_256.png",
                             stage / "oleniy-music.png")
             (stage / "dev.oleniy.music.desktop").write_text(
-                '[Desktop Entry]\nType=Application\nName=Oleniy Music\n'
+                '[Desktop Entry]\nType=Application\nName=WaveSound\n'
                 'Comment=Music player\nExec=oleniy_music\nIcon=oleniy-music\n'
                 'Terminal=false\nCategories=AudioVideo;Audio;Player;\n'
             )
-        (stage / "README.txt").write_text(f"Oleniy Music {version}\n\n{installation}\n", encoding="utf-8")
+        (stage / "README.txt").write_text(f"WaveSound {version}\n\n{installation}\n", encoding="utf-8")
         if platform == "windows-x64":
             archive = output / f"{prefix}.zip"
             with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as destination:
@@ -159,7 +159,7 @@ def package(bundle, platform, output, iscc=None):
     for f in files:
         (output / f"{f.name}.sha256").write_text(f"{checksum(f)}  {f.name}\n")
     (output / f"{prefix}.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    (output / f"{prefix}-README.txt").write_text(f"Oleniy Music {version}\n{installation}\n")
+    (output / f"{prefix}-README.txt").write_text(f"WaveSound {version}\n{installation}\n")
     print(json.dumps(manifest, indent=2))
 
 

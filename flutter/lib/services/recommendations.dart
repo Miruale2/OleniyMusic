@@ -58,7 +58,8 @@ class Recommendations {
   /// [discoveryBudget] bounds foreground waiting, not the HTTP request timeout.
   /// A short startup budget returns available personal tracks; a subsequent
   /// refill can benefit from public metadata cached by the bounded background
-  /// requests. Zero skips foreground waiting. No filesystem probes are made.
+  /// requests. Zero skips discovery and all its network requests. No filesystem
+  /// probes are made.
   Future<List<Track>> wave({
     required List<Track> library,
     required Map<String, int> listened,
@@ -95,8 +96,8 @@ class Recommendations {
     final blockedArtists = excludedArtists.map(artistKey).toSet();
     final blocked = <String>{
       for (final track in library)
-        if (blockedIds.contains(track.id)) _recording(track),
-      if (seed != null) _recording(seed),
+        if (blockedIds.contains(track.id)) recordingKey(track),
+      if (seed != null) recordingKey(seed),
     };
     final recent = <String, double>{};
     for (
@@ -120,7 +121,7 @@ class Recommendations {
       final key = artistKey(t.artist);
       if (blockedArtists.contains(key)) continue;
       final taste = roots.putIfAbsent(key, () => _Taste(t.artist));
-      taste.recordings.add(_recording(t));
+      taste.recordings.add(recordingKey(t));
       taste.weight = math.max(taste.weight, affinity(t));
     }
     for (final taste in roots.values) {
@@ -138,33 +139,35 @@ class Recommendations {
     // A slow/offline catalog must not prevent returning the personal library.
     // Individual requests also have a total header+body deadline and a bound
     // on queued work. Late results only populate the public metadata cache.
-    try {
-      await Future.any<void>([
-        Future.wait(
-          selected.map((taste) async {
-            final batch = await _discover(
-              taste,
-              excludedArtists: blockedArtists,
-              exploration: exploration,
-            );
-            if (!_disposed && acceptLateDiscovery) {
-              batches.add(batch);
-            }
-          }),
-        ).then((_) {}),
-        _closed.future,
-      ]).timeout(discoveryBudget, onTimeout: () {});
-    } finally {
-      // The HTTP futures may finish later, but this wave must not be mutated
-      // after its local ranking snapshot has been released.
-      acceptLateDiscovery = false;
+    if (discoveryBudget > Duration.zero) {
+      try {
+        await Future.any<void>([
+          Future.wait(
+            selected.map((taste) async {
+              final batch = await _discover(
+                taste,
+                excludedArtists: blockedArtists,
+                exploration: exploration,
+              );
+              if (!_disposed && acceptLateDiscovery) {
+                batches.add(batch);
+              }
+            }),
+          ).then((_) {}),
+          _closed.future,
+        ]).timeout(discoveryBudget, onTimeout: () {});
+      } finally {
+        // The HTTP futures may finish later, but this wave must not be mutated
+        // after its local ranking snapshot has been released.
+        acceptLateDiscovery = false;
+      }
     }
     _checkOpen();
 
     final discoveries = batches.expand((batch) => batch.tracks).toList();
     for (final candidate in discoveries) {
       if (blockedIds.contains(candidate.track.id)) {
-        blocked.add(_recording(candidate.track));
+        blocked.add(recordingKey(candidate.track));
       }
     }
     final allowedArtists = {
@@ -174,7 +177,7 @@ class Recommendations {
     final candidates = <String, _Candidate>{};
     void add(Track track, double score) {
       if (blockedArtists.contains(artistKey(track.artist))) return;
-      final key = _recording(track);
+      final key = recordingKey(track);
       if (blockedIds.contains(track.id) || blocked.contains(key)) return;
       final previous = candidates[key];
       // Library entries go first: keep their playable source and likes even
@@ -208,7 +211,7 @@ class Recommendations {
         final byScore = b.score.compareTo(a.score);
         return byScore != 0
             ? byScore
-            : _recording(a.track).compareTo(_recording(b.track));
+            : recordingKey(a.track).compareTo(recordingKey(b.track));
       });
     final result = <Track>[];
     String? lastArtist;
@@ -566,7 +569,7 @@ class Recommendations {
       .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
       .trim();
   // Remasters are the same recording; live/remix/acoustic versions stay distinct.
-  static String _recording(Track track) {
+  static String recordingKey(Track track) {
     final title = track.title
         .toLowerCase()
         .replaceAll(

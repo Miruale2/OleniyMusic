@@ -1,9 +1,13 @@
 part of 'music_shell.dart';
 
+enum _LibraryView { tracks, albums, history, downloads }
+
 /// Library and favorites pages.
 mixin _LibraryPage on _ShellState {
   Widget libraryPage(double inset) {
-    if (page == 2 && showAlbums) {
+    final downloads = page == 2 && libraryView == _LibraryView.downloads;
+    final history = page == 2 && libraryView == _LibraryView.history;
+    if (page == 2 && libraryView == _LibraryView.albums) {
       final albums = c.libraryAlbums
           .where(
             (a) => '${a.title} ${a.artist}'.toLowerCase().contains(
@@ -17,7 +21,8 @@ mixin _LibraryPage on _ShellState {
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
-              onPressed: () => setState(() => showAlbums = false),
+              onPressed: () =>
+                  setState(() => libraryView = _LibraryView.tracks),
               icon: const Icon(Icons.arrow_back),
               label: const Text('Все треки'),
             ),
@@ -46,10 +51,21 @@ mixin _LibraryPage on _ShellState {
     final items = filtered(
       page == 3
           ? c.favorites
+          : downloads
+          ? c.offline
+          : history
+          ? c.listeningHistory.toList()
           : playlist != null
           ? c.playlistTracks(playlist)
           : c.tracks,
     );
+    final count = items.length;
+    final noun = switch (count % 100) {
+      >= 11 && <= 14 => 'треков',
+      _ when count % 10 == 1 => 'трек',
+      _ when count % 10 >= 2 && count % 10 <= 4 => 'трека',
+      _ => 'треков',
+    };
     return CustomScrollView(
       slivers: [
         if (page == 2)
@@ -62,18 +78,40 @@ mixin _LibraryPage on _ShellState {
                 children: [
                   FilterChip(
                     label: const Text('Альбомы'),
-                    selected: showAlbums,
+                    selected: false,
                     onSelected: (value) => setState(() {
-                      showAlbums = value;
+                      libraryView = _LibraryView.albums;
                       selectedPlaylist = null;
                     }),
                   ),
                   FilterChip(
                     label: const Text('Все треки'),
-                    selected: selectedPlaylist == null && !showAlbums,
+                    selected: playlist == null && !history && !downloads,
                     onSelected: (_) => setState(() {
                       selectedPlaylist = null;
-                      showAlbums = false;
+                      libraryView = _LibraryView.tracks;
+                    }),
+                  ),
+                  FilterChip(
+                    avatar: const Icon(Icons.history_rounded, size: 18),
+                    label: const Text('История'),
+                    selected: history,
+                    onSelected: (value) => setState(() {
+                      selectedPlaylist = null;
+                      libraryView = value
+                          ? _LibraryView.history
+                          : _LibraryView.tracks;
+                    }),
+                  ),
+                  FilterChip(
+                    avatar: const Icon(Icons.offline_pin_outlined, size: 18),
+                    label: const Text('Скачанные'),
+                    selected: downloads,
+                    onSelected: (value) => setState(() {
+                      selectedPlaylist = null;
+                      libraryView = value
+                          ? _LibraryView.downloads
+                          : _LibraryView.tracks;
                     }),
                   ),
                   for (final p in c.playlists)
@@ -82,7 +120,7 @@ mixin _LibraryPage on _ShellState {
                       selected: playlist?.id == p.id,
                       onPressed: () => setState(() {
                         selectedPlaylist = p;
-                        showAlbums = false;
+                        libraryView = _LibraryView.tracks;
                       }),
                       onDeleted: c.canEditPlaylist(p)
                           ? () => c.deletePlaylist(p)
@@ -104,7 +142,7 @@ mixin _LibraryPage on _ShellState {
               children: [
                 Expanded(
                   child: Text(
-                    '${items.length} треков',
+                    '$count $noun',
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
                 ),
@@ -121,31 +159,41 @@ mixin _LibraryPage on _ShellState {
         ),
         if (items.isEmpty)
           SliverFillRemaining(
-            child: empty(
-              page == 3 ? Icons.favorite_outline : Icons.library_music_outlined,
-              page == 3 ? 'Любимая музыка — здесь' : 'Добавьте музыку',
-              page == 3
-                  ? 'Нажмите сердечко рядом с треком'
-                  : 'Импортируйте файлы, ZIP или откройте онлайн-каталог',
-            ),
+            hasScrollBody: false,
+            child: downloads
+                ? empty(
+                    Icons.offline_pin_outlined,
+                    filter.trim().isEmpty
+                        ? 'Скачанных треков пока нет'
+                        : 'Ничего не найдено',
+                    filter.trim().isEmpty
+                        ? 'В меню трека из серверной библиотеки выбери «Скачать для офлайн»'
+                        : 'Попробуйте другой запрос',
+                  )
+                : history
+                ? empty(
+                    Icons.history_rounded,
+                    filter.trim().isEmpty
+                        ? 'История пока пуста'
+                        : 'Ничего не найдено',
+                    filter.trim().isEmpty
+                        ? 'Здесь появятся прослушанные треки'
+                        : 'Попробуйте другой запрос',
+                  )
+                : empty(
+                    page == 3
+                        ? Icons.favorite_outline
+                        : Icons.library_music_outlined,
+                    page == 3 ? 'Любимая музыка — здесь' : 'Добавьте музыку',
+                    page == 3
+                        ? 'Нажмите сердечко рядом с треком'
+                        : 'Импортируйте файлы, ZIP или откройте онлайн-каталог',
+                  ),
           )
         else
           trackSliver(items, inset, playlist: playlist),
         const SliverToBoxAdapter(child: SizedBox(height: 24)),
       ],
     );
-  }
-
-  List<Track> filtered(List<Track> items) {
-    final query = filter.trim().toLowerCase();
-    return query.isEmpty
-        ? items
-        : items
-              .where(
-                (t) => '${t.title} ${t.artist} ${t.album}'
-                    .toLowerCase()
-                    .contains(query),
-              )
-              .toList();
   }
 }

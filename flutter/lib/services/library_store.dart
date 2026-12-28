@@ -191,6 +191,7 @@ class LibraryStore {
     Track track,
     Stream<List<int>> bytes, {
     int? contentLength,
+    String? extension,
   }) async {
     if (contentLength != null) _checkMediaSize(contentLength);
     final staging = await _createStaging();
@@ -202,14 +203,19 @@ class LibraryStore {
         contentLength: contentLength,
       );
       final sourcePath = Uri.tryParse(track.source)?.path ?? track.source;
-      final extension =
-          _audioExtension(sourcePath) ?? _audioExtension(track.title) ?? '.bin';
+      final requested = extension?.toLowerCase();
+      final resolvedExtension =
+          requested != null && _audioExtensions.contains(requested)
+          ? requested
+          : _audioExtension(sourcePath) ??
+                _audioExtension(track.title) ??
+                '.bin';
       final stored = await _serial(
         () => _publish(
           _PreparedAudio(
             path: temporary.path,
             digest: digest,
-            extension: extension,
+            extension: resolvedExtension,
             title: track.title,
           ),
         ),

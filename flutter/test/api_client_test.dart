@@ -46,6 +46,8 @@ Map<String, dynamic> _trackJson(int index) => {
   'album': 'Альбом',
   'status': 'ready',
   'duration_ms': 123000,
+  if (index == 0) 'yandex_id': '123',
+  if (index == 0) 'source_provider': 'yandex',
   'liked': index == 0,
   'stream_url': '/api/stream/track-$index',
 };
@@ -219,6 +221,13 @@ void main() {
         expect(track.id, 'server:${_session.scope}:track-0');
         expect(track.scope, _session.scope);
         expect(track.kind, 'server');
+        expect(track.sourceLabel, 'Источник: Яндекс Музыка');
+        final cached = Track.fromJson(
+          track.copyWith(localPath: '/private').toJson(),
+        );
+        expect(cached.yandexId, '123');
+        expect(cached.sourceLabel, 'Скачан: Яндекс Музыка');
+        expect(tracks.last.sourceLabel, isEmpty);
         expect(track.title, 'Трек 0');
         expect(track.artist, 'Артист');
         expect(track.album, 'Альбом');

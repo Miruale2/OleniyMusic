@@ -25,6 +25,33 @@ mixin _SettingsPage on _ShellState {
           },
         ),
       ),
+      const SizedBox(height: 20),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.cached_rounded),
+          title: const Text('Кэш недавних треков'),
+          subtitle: Text(
+            c.recentCacheLimit == 0
+                ? 'Автосохранение выключено'
+                : 'Сохранять последние ${c.recentCacheLimit} треков для офлайн прослушивания',
+          ),
+          trailing: DropdownButton<int>(
+            value: c.recentCacheLimit,
+            underline: const SizedBox.shrink(),
+            items: const [0, 10, 25, 50, 100]
+                .map(
+                  (n) => DropdownMenuItem<int>(
+                    value: n,
+                    child: Text(n == 0 ? 'Выкл.' : '$n'),
+                  ),
+                )
+                .toList(),
+            onChanged: (n) {
+              if (n != null) c.setRecentCacheLimit(n);
+            },
+          ),
+        ),
+      ),
       const SizedBox(height: 28),
       Text('Оформление', style: Theme.of(context).textTheme.titleLarge),
       const SizedBox(height: 12),
@@ -74,8 +101,25 @@ mixin _SettingsPage on _ShellState {
         ),
       ),
       const SizedBox(height: 28),
-      Text('Аккаунт', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 12),
+      ListTile(
+        leading: const Icon(Icons.person_outline_rounded),
+        title: const Text('Аккаунт'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => navigate(6),
+      ),
+      const SizedBox(height: 32),
+      const Text('WaveSound · Flutter ${AppUpdates.currentVersion}'),
+      const CheckAppUpdatesButton(),
+      const SizedBox(height: 6),
+      const Text('Android · iOS · macOS · Windows · Linux'),
+      const SizedBox(height: 24),
+    ],
+  );
+
+  Widget accountPage(double inset) => ListView(
+    key: const PageStorageKey('account'),
+    padding: EdgeInsets.all(inset),
+    children: [
       if (c.session == null)
         Card(
           child: ListTile(
@@ -211,12 +255,19 @@ mixin _SettingsPage on _ShellState {
             ),
           ),
       ],
-      const SizedBox(height: 32),
-      const Text('Олений Music · Flutter ${AppUpdates.currentVersion}'),
-      const CheckAppUpdatesButton(),
-      const SizedBox(height: 6),
-      const Text('Android · iOS · macOS · Windows · Linux'),
-      const SizedBox(height: 24),
+      const SizedBox(height: 16),
+      ListTile(
+        leading: const Icon(Icons.bar_chart),
+        title: const Text('Статистика'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => navigate(4),
+      ),
+      ListTile(
+        leading: const Icon(Icons.settings_outlined),
+        title: const Text('Настройки'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => navigate(5),
+      ),
     ],
   );
 

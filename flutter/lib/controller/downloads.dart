@@ -71,6 +71,7 @@ mixin _Downloads on _ControllerCore, _Library {
     _upsert(
       track.copyWith(
         localPath: protected.localPath,
+        cached: track.cached,
         liked: fresh?.liked,
         artwork: track.artwork ?? fresh?.artwork,
         album: track.album.isNotEmpty ? track.album : fresh?.album,
@@ -147,25 +148,258 @@ mixin _Downloads on _ControllerCore, _Library {
     torrents.cancel();
   }
 
+  final Set<String> _recentCacheTasks = {};
+  Future<void> _recentCachePending = Future<void>.value();
+  Future<void> _cacheTrimPending = Future<void>.value();
+
+  Future<void> setRecentCacheLimit(int value) async {
+    if (![0, 10, 25, 50, 100].contains(value)) {
+      throw ArgumentError.value(value, 'value');
+    }
+    recentCacheLimit = value;
+    await save();
+    await trimRecentCache();
+    notifyListeners();
+  }
+
+  @override
+  Future<void> trimRecentCache() {
+    final operation = _cacheTrimPending.then((_) => _trimRecentCache());
+    _cacheTrimPending = operation.catchError((Object _) {});
+    return operation;
+  }
+
+  Future<void> _trimRecentCache() async {
+    final keep = <String>{};
+    if (recentCacheLimit > 0) {
+      for (final id in history.reversed) {
+        final track = _tracksById[id];
+        if (track == null || !track.cached) continue;
+        keep.add(id);
+        if (keep.length >= recentCacheLimit) break;
+      }
+    }
+    var changed = false;
+    for (final track in _tracks.where(
+      (t) => t.cached && !keep.contains(t.id),
+    )) {
+      if (track.id == current?.id) continue;
+      final path = track.localPath;
+      final encryptedRoot = p.join(store.directory.path, 'encrypted');
+      if (path != null &&
+          encryptedAudio!.isEncrypted(track) &&
+          p.isWithin(encryptedRoot, path)) {
+        final file = File(path);
+        if (await file.exists()) await file.delete();
+      }
+      _upsert(track.copyWith(removeLocalPath: true, cached: false));
+      changed = true;
+    }
+    if (changed) {
+      await save();
+      storageBytes = await _storedBytes();
+    }
+  }
+
+  @override
+  Future<void> cacheRecentlyPlayed(Track track) {
+    final limit = recentCacheLimit;
+    if (limit == 0 ||
+        !online ||
+        track.kind != 'server' ||
+        track.scope != session?.scope ||
+        track.localPath != null ||
+        !_recentCacheTasks.add(track.id))
+      return Future.value();
+    final revision = _sessionRevision;
+    final operation = _recentCachePending.then(
+      (_) => _cacheRecentlyPlayed(track, revision),
+    );
+    _recentCachePending = operation.catchError((Object _) {});
+    return operation;
+  }
+
+  Future<void> _cacheRecentlyPlayed(Track track, int revision) async {
+    final client = http.Client();
+    try {
+      // Never duplicate the live request while this same track is playing.
+      while (!_closed &&
+          revision == _sessionRevision &&
+          current?.id == track.id &&
+          playback.player.state.playing) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      if (_closed || revision != _sessionRevision) return;
+      final request = http.Request('GET', api.streamUri(track.remoteId))
+        ..headers.addAll(api.mediaHeaders)
+        ..followRedirects = false;
+      final response = await client
+          .send(request)
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode != 200) {
+        unawaited(response.stream.listen(null).cancel());
+        return;
+      }
+      final cached = await store.saveDownload(
+        track.copyWith(cached: true),
+        _lowPriorityCacheStream(
+          response.stream.timeout(const Duration(seconds: 60)),
+          revision,
+        ),
+        contentLength: response.contentLength,
+      );
+      if (_closed ||
+          revision != _sessionRevision ||
+          !online ||
+          recentCacheLimit == 0) {
+        final path = cached.localPath;
+        if (path != null && await File(path).exists())
+          await File(path).delete();
+        return;
+      }
+      await commitOffline(cached.copyWith(cached: true));
+      storageBytes = await _storedBytes();
+      await trimRecentCache();
+    } catch (_) {
+      // Cache is opportunistic. A playback that succeeded stays successful.
+    } finally {
+      client.close();
+      _recentCacheTasks.remove(track.id);
+    }
+  }
+
+  Stream<List<int>> _lowPriorityCacheStream(
+    Stream<List<int>> source,
+    int revision,
+  ) async* {
+    await for (final chunk in source) {
+      if (_closed ||
+          revision != _sessionRevision ||
+          !online ||
+          recentCacheLimit == 0) {
+        break;
+      }
+      while (!_closed &&
+          revision == _sessionRevision &&
+          playback.player.state.buffering) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      if (_closed || revision != _sessionRevision) break;
+      yield chunk;
+      // Keep opportunistic cache traffic below typical mobile audio bitrate.
+      final pauseMs = (chunk.length * 1000 / (96 * 1024)).ceil();
+      if (pauseMs > 0) {
+        await Future<void>.delayed(Duration(milliseconds: pauseMs));
+      }
+    }
+  }
+
+  final Map<String, Future<Track>> _providerDownloads = {};
+
+  Future<Track> _downloadProvider(Track track, {required bool cached}) {
+    final key = '${track.id}:$cached';
+    final existing = _providerDownloads[key];
+    if (existing != null) return existing;
+    final operation = _downloadProviderNow(track, cached: cached);
+    _providerDownloads[key] = operation;
+    void forget() {
+      if (identical(_providerDownloads[key], operation)) {
+        _providerDownloads.remove(key);
+      }
+    }
+
+    unawaited(
+      operation.then<void>(
+        (_) => forget(),
+        onError: (Object _, StackTrace _) => forget(),
+      ),
+    );
+    return operation;
+  }
+
+  Future<Track> _downloadProviderNow(
+    Track track, {
+    required bool cached,
+  }) async {
+    final revision = _sessionRevision;
+    loadingTrackId = track.id;
+    progress = 'Загрузка: ${track.title}';
+    notifyListeners();
+    try {
+      final media = await providerResolver.resolve(track);
+      if (_closed || revision != _sessionRevision || !online) {
+        throw StateError('Загрузка отменена');
+      }
+      final updated = media.track.copyWith(
+        album: track.album.isNotEmpty ? track.album : media.track.album,
+        artwork: track.artwork ?? media.track.artwork,
+        durationMs: track.durationMs > 0
+            ? track.durationMs
+            : media.track.durationMs,
+      );
+      final saved = await store.saveDownload(
+        updated,
+        media.open(),
+        contentLength: media.contentLength,
+        extension: media.extension,
+      );
+      if (_closed || revision != _sessionRevision || !online) {
+        final path = saved.localPath;
+        if (path != null) {
+          final file = File(path);
+          if (await file.exists()) await file.delete();
+        }
+        throw StateError('Загрузка отменена');
+      }
+      await commitOffline(saved.copyWith(cached: cached));
+      storageBytes = await _storedBytes();
+      notifyListeners();
+      return _tracksById[track.id] ?? saved.copyWith(cached: cached);
+    } finally {
+      if (loadingTrackId == track.id) {
+        loadingTrackId = null;
+        progress = '';
+      }
+      notifyListeners();
+    }
+  }
+
   Future<void> download(Track track) => run(() async {
     if (!online) throw StateError('Офлайн: скачивание недоступно');
-    if (track.kind == 'discovery') track = await resolveDiscovery(track);
-    if (track.kind == 'demo' || track.localPath != null) return;
-    if (track.status != 'ready') {
+    var current = displayTrack(track);
+    if (current.localPath != null) {
+      if (current.cached) {
+        await _cacheTrimPending;
+        current = displayTrack(track);
+        if (current.cached) {
+          _upsert(current.copyWith(cached: false));
+          await save();
+          notifyListeners();
+        }
+      }
+      return;
+    }
+    if (current.kind == 'discovery') {
+      if (current.providerLink != null) {
+        await _downloadProvider(current, cached: false);
+        return;
+      }
+      current = await resolveDiscovery(current);
+      if (current.kind == 'demo' || current.localPath != null) return;
+    }
+    if (current.kind == 'demo' || current.localPath != null) return;
+    if (current.status != 'ready') {
       throw StateError('Трек ещё обрабатывается на сервере');
     }
     final revision = _sessionRevision;
     final Uri uri;
     final Map<String, String> headers;
-    if (track.kind == 'server') {
-      if (track.scope != session?.scope) {
+    if (current.kind == 'server') {
+      if (current.scope != session?.scope) {
         throw StateError('Войдите в аккаунт этого трека');
       }
-      uri = api.streamUri(track.remoteId);
+      uri = api.streamUri(current.remoteId);
       headers = api.mediaHeaders;
-    } else if (track.kind == 'hitmox') {
-      uri = await catalog.resolve(track);
-      headers = catalog.mediaHeaders;
     } else {
       throw StateError('Этот трек нельзя скачать');
     }
@@ -181,11 +415,11 @@ mixin _Downloads on _ControllerCore, _Library {
         throw StateError('Скачивание: HTTP ${response.statusCode}');
       }
       final saved = await store.saveDownload(
-        track,
+        current,
         response.stream.timeout(const Duration(seconds: 60)),
         contentLength: response.contentLength,
       );
-      if (track.kind == 'server' && revision != _sessionRevision) return;
+      if (current.kind == 'server' && revision != _sessionRevision) return;
       await commitOffline(saved);
       storageBytes = await _storedBytes();
       await save();

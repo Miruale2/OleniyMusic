@@ -2,8 +2,20 @@ part of '../controller.dart';
 
 /// "Моя волна": start, refill and retry.
 mixin _Wave on _ControllerCore, _Library {
+  List<Track> get _playableLibrary => tracks
+      .where(
+        (t) =>
+            (t.kind != 'discovery' || t.localPath != null) &&
+            t.kind != 'demo' &&
+            t.status == 'ready' &&
+            (!offlineOnly || t.localPath != null) &&
+            (t.kind != 'hitmox' || t.localPath != null),
+      )
+      .toList();
+
   @override
   void stopWave() {
+    _searchRevision = null;
     _preparationRevision++;
     _nextPreparation = null;
     _nextPreparationId = null;
@@ -23,10 +35,50 @@ mixin _Wave on _ControllerCore, _Library {
     notifyListeners();
   }
 
-  Future<void> startWave({Track? seed}) async {
-    if (!online) {
-      report(StateError('Для «Моей волны» нужен интернет и вход в аккаунт'));
+  Future<List<Track>> _mixWave(
+    WaveMode mode,
+    Track? seed,
+    int limit, {
+    Set<String> exclude = const {},
+    List<Track> previous = const [],
+  }) async {
+    final library = _playableLibrary;
+    final mix = WaveMix(library, listened, history, _quickSkips, mode);
+    final banned = waveFeedback.excludedArtists;
+    final account = _sessionRevision;
+    final items = await recommendations.wave(
+      library: mix.shortlist(library, exclude, banned, seed),
+      listened: listened,
+      history: history,
+      seed: seed,
+      limit: 100,
+      exclude: exclude,
+      excludedArtists: banned,
+      exploration: _waveExploration++,
+      discoveryBudget: Duration.zero,
+    );
+    if (_closed || account != _sessionRevision) return [];
+    final ranked = offlineOnly ? items : await api.rankWave(items);
+    return mix.sequence(ranked, limit, previous: previous);
+  }
+
+  @override
+  Future<void> _startSearchWave(Track seed) =>
+      startWave(seed: seed, afterSearch: true);
+
+  Future<void> startWave({
+    bool afterSearch = false,
+    Track? seed,
+    WaveMode mode = WaveMode.balanced,
+  }) async {
+    if (!signedIn) {
+      report(StateError('Войдите в аккаунт, чтобы включить «Мою волну»'));
       return;
+    }
+    if (connection == AccountConnection.checking) {
+      final intent = _playRevision;
+      if (!await checkConnection() || _closed || intent != _playRevision)
+        return;
     }
     final revision = ++_waveRevision;
     _waveRefill = null;
@@ -38,37 +90,44 @@ mixin _Wave on _ControllerCore, _Library {
     waveFeedback.reset();
     waveStatus = null;
     waveLoading = true;
-    waveTitle = seed == null ? 'Моя волна' : 'В духе «${seed.title}»';
+
     notifyListeners();
     try {
-      final items = await recommendations
-          .wave(
-            library: tracks,
-            listened: Map<String, int>.of(listened),
-            history: List<String>.of(history),
-            seed: seed,
-            limit: 30,
-            discoveryBudget: tracks.any((t) => t.localPath != null)
-                ? const Duration(seconds: 2)
-                : const Duration(seconds: 8),
-          )
-          .then(api.rankWave);
+      var ranked = await _mixWave(mode, seed, 30);
+      if (afterSearch &&
+          ranked.isEmpty &&
+          seed != null &&
+          !_closed &&
+          revision == _waveRevision &&
+          playIntent == _playRevision) {
+        // Keep the station going even when the library has only one song by this artist.
+        final recording = Recommendations.recordingKey(seed);
+        ranked = (await _mixWave(
+          mode,
+          null,
+          30,
+          exclude: {seed.id},
+        )).where((t) => Recommendations.recordingKey(t) != recording).toList();
+        seed = null;
+      }
       if (_closed ||
           revision != _waveRevision ||
           _accountChanging ||
           playIntent != _playRevision) {
         return;
       }
-      if (items.isEmpty) {
+      if (ranked.isEmpty) {
         throw StateError(
-          'Добавьте музыку в библиотеку или выберите «В духе трека» у песни',
+          offlineOnly
+              ? 'Нет скачанных треков для «Моей волны»'
+              : 'Добавьте музыку в библиотеку или выберите «В духе трека» у песни',
         );
       }
       waveActive = false;
       var playing = false;
-      for (final track in items.take(8)) {
+      for (final track in ranked.take(8)) {
         final before = _playRevision;
-        playing = await play(track, items, keepWave: true);
+        playing = await play(track, ranked, keepWave: true);
         if (_closed ||
             revision != _waveRevision ||
             _playRevision > before + 1) {
@@ -80,9 +139,15 @@ mixin _Wave on _ControllerCore, _Library {
         throw StateError('Для этой волны пока не найдены полные записи');
       }
       _waveSeed = seed;
+      waveMode = mode;
+      waveTitle = seed != null
+          ? 'В духе «${seed.title}»'
+          : mode == WaveMode.balanced
+          ? 'Моя волна'
+          : mode.label;
       _waveSeen
         ..clear()
-        ..addAll(items.map((t) => t.id));
+        ..addAll(ranked.map((t) => t.id));
       waveActive = true;
       notifyListeners();
     } catch (e) {
@@ -112,7 +177,9 @@ mixin _Wave on _ControllerCore, _Library {
 
   @override
   bool _waveEligible(Track track) =>
+      (track.kind != 'hitmox' || track.localPath != null) &&
       !waveFeedback.excludes(track) &&
+      (!offlineOnly || (track.localPath != null && track.kind != 'demo')) &&
       (track.scope == 'device' || track.scope == session?.scope);
 
   Future<void> _refillWave() async {
@@ -121,19 +188,14 @@ mixin _Wave on _ControllerCore, _Library {
     waveRefilling = true;
     notifyListeners();
     try {
-      Future<List<Track>> discover(Set<String> excluded) => recommendations
-          .wave(
-            library: tracks,
-            listened: Map<String, int>.of(listened),
-            history: List<String>.of(history),
-            seed: _waveSeed,
-            exclude: excluded,
-            excludedArtists: waveFeedback.excludedArtists,
-            exploration: _waveExploration++,
-            limit: 20,
-            discoveryBudget: const Duration(seconds: 8),
-          )
-          .then(api.rankWave);
+      Future<List<Track>> discover(Set<String> excluded) => _mixWave(
+        waveMode,
+        _waveSeed,
+        20,
+        exclude: excluded,
+        previous: queue.reversed.take(2).toList().reversed.toList(),
+      );
+
       var additions = await discover(Set<String>.of(_waveSeen));
       if (_closed || !waveActive || revision != _waveRevision) return;
       if (additions.where(_waveEligible).isEmpty) {
@@ -144,9 +206,9 @@ mixin _Wave on _ControllerCore, _Library {
         if (_closed || !waveActive || revision != _waveRevision) return;
       }
       var currentIndex = queue.indexWhere((t) => t.id == current?.id);
-      if (currentIndex > 0) {
-        queue.removeRange(0, currentIndex);
-        currentIndex = 0;
+      if (currentIndex > 10) {
+        queue.removeRange(0, currentIndex - 10);
+        currentIndex = 10;
       }
       final upcoming = currentIndex < 0
           ? <String>{}
@@ -168,19 +230,40 @@ mixin _Wave on _ControllerCore, _Library {
         final known = <String, Track>{
           for (final t in [...queue, ...tracks]) t.id: t,
         };
+        final seed = _waveSeed;
+        final recordings = queue
+            .skip(max(0, currentIndex))
+            .map(Recommendations.recordingKey)
+            .toSet();
+        if (seed != null) recordings.add(Recommendations.recordingKey(seed));
         for (final track in known.values) {
+          if (seed != null &&
+              Recommendations.artistKey(track.artist) !=
+                  Recommendations.artistKey(seed.artist))
+            continue;
           if (!_waveEligible(track) ||
               track.id == current?.id ||
+              (track.kind == 'discovery' && track.localPath == null) ||
+              track.kind == 'demo' ||
+              track.status != 'ready' ||
+              !recordings.add(Recommendations.recordingKey(track)) ||
               !upcoming.add(track.id)) {
             continue;
           }
-          if (track.kind == 'discovery' || track.status != 'ready') continue;
           queue.add(track);
+          _waveSeen.add(track.id);
           appended++;
           if (appended >= 20) break;
         }
       }
-      if (currentIndex > 50) queue.removeRange(0, currentIndex - 10);
+
+      // Transport controls find the playhead by ID. Retire old occurrences
+      // when a small library wraps around to the same songs.
+      if (appended > 0 && currentIndex > 0) {
+        for (var i = currentIndex - 1; i >= 0; i--) {
+          if (upcoming.contains(queue[i].id)) queue.removeAt(i);
+        }
+      }
       if (_waveSeen.length > 500) {
         _waveSeen.removeAll(_waveSeen.take(_waveSeen.length - 500).toList());
       }
@@ -193,7 +276,9 @@ mixin _Wave on _ControllerCore, _Library {
       notifyListeners();
     } catch (_) {
       if (!_closed && revision == _waveRevision) {
-        waveStatus = 'Нет связи. Продолжим подбор автоматически';
+        waveStatus = offlineOnly
+            ? 'Не удалось подобрать скачанные треки'
+            : 'Нет связи. Продолжим подбор автоматически';
       }
     } finally {
       if (revision == _waveRevision) {

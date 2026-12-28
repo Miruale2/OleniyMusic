@@ -18,12 +18,14 @@ import 'services/deezer.dart';
 import 'services/music_metadata.dart';
 import 'services/recommendations.dart';
 import 'services/wave_feedback.dart';
+import 'services/wave_mix.dart';
 import 'services/local_metadata.dart';
 import 'services/encrypted_audio.dart';
 import 'services/torrents.dart';
 import 'services/library_store.dart';
 import 'services/session_vault.dart';
 import 'services/playback.dart';
+import 'services/provider_resolver.dart';
 import 'services/public_catalog.dart';
 
 part 'controller/account.dart';
@@ -48,8 +50,10 @@ abstract class _ControllerCore extends ChangeNotifier {
     Recommendations? recommendations,
     ApiClient? api,
     FlutterSecureStorage? secureStorage,
+    ProviderResolver? providerResolver,
     this.requireAccount = true,
   }) : api = api ?? ApiClient(),
+       _injectedProviderResolver = providerResolver,
        _secure =
            secureStorage ??
            const FlutterSecureStorage(
@@ -75,7 +79,13 @@ abstract class _ControllerCore extends ChangeNotifier {
   bool _foreground = true;
   final FlutterSecureStorage _secure;
   late final SessionVault _vault = SessionVault(_secure);
+  Future<void> _stopSession() => playback.releaseSession();
+
   final PublicCatalog catalog;
+  final ProviderResolver? _injectedProviderResolver;
+  ProviderResolver? _providerResolver;
+  ProviderResolver get providerResolver => _providerResolver ??=
+      _injectedProviderResolver ?? ProviderResolver(catalog: catalog);
   final MusicMetadata metadata;
   final Deezer deezer;
   final Recommendations recommendations;
@@ -83,6 +93,8 @@ abstract class _ControllerCore extends ChangeNotifier {
   bool waveActive = false;
   String waveTitle = 'Моя волна';
   Track? _waveSeed;
+  WaveMode waveMode = WaveMode.balanced;
+  final _quickSkips = <String, int>{};
   int _waveRevision = 0;
   final Set<String> _waveSeen = {};
   Future<void>? _waveRefill;
@@ -127,12 +139,16 @@ abstract class _ControllerCore extends ChangeNotifier {
   final List<Playlist> _playlists = [];
   final Map<String, int> listened = {};
   final List<String> history = [];
+  int recentCacheLimit = 50;
   final List<Track> queue = [];
   List<Track> catalogTracks = [];
   List<CatalogArtist> catalogArtists = [];
   DiscoverySearch discovery = const DiscoverySearch();
   String? discoveryError;
   String? catalogError;
+  Track? linkTrack;
+  String? linkError;
+  String? loadingTrackId;
   List<Map<String, dynamic>> jobs = [];
   Track? current;
   String? playbackError;
@@ -141,6 +157,7 @@ abstract class _ControllerCore extends ChangeNotifier {
   String profileName = 'Меломан';
   String? error;
   bool busy = false;
+  bool _backgroundSync = false;
   bool catalogBusy = false;
   bool shuffle = false;
   bool _accountChanging = false;
@@ -152,6 +169,7 @@ abstract class _ControllerCore extends ChangeNotifier {
   int storageBytes = 0;
   int _catalogRevision = 0;
   int _playRevision = 0;
+  int? _searchRevision;
   int _sessionRevision = 0;
   Timer? _timer;
   Timer? _poll;
@@ -164,16 +182,20 @@ abstract class _ControllerCore extends ChangeNotifier {
 
   // Implemented by the concern mixins or MusicController.
   Future<void> save();
+  Future<void> cacheRecentlyPlayed(Track track);
+  Future<void> trimRecentCache();
   void report(Object value);
   Future<void> run(Future<void> Function() action);
   Future<bool> checkConnection();
   void stopWave();
+  Future<void> _startSearchWave(Track seed);
   Future<void> refillWave();
   bool _waveEligible(Track track);
   Future<void> completed();
   void _upsert(Track track);
   void _scheduleWaveRetry();
   Future<Track> resolveDiscovery(Track track);
+  Future<Track> _downloadProvider(Track track, {required bool cached});
   Future<bool> play(Track track, List<Track> items, {bool keepWave});
 }
 
@@ -188,6 +210,7 @@ class MusicController extends _ControllerCore
     super.recommendations,
     super.api,
     super.secureStorage,
+    super.providerResolver,
     super.requireAccount,
   });
 
@@ -204,6 +227,24 @@ class MusicController extends _ControllerCore
       await controller.close(persist: false);
       rethrow;
     }
+  }
+
+  void _removeBundledDemos() {
+    const ids = {'demo-aurora', 'demo-pulse', 'demo-dawn'};
+    _tracks.removeWhere((t) => t.kind == 'demo' && ids.contains(t.id));
+    _playlists.removeWhere(
+      (list) => list.id == 'demo' && list.scope == 'device',
+    );
+    for (var i = 0; i < _playlists.length; i++) {
+      final list = _playlists[i];
+      if (list.trackIds.any(ids.contains)) {
+        _playlists[i] = list.copyWith(
+          trackIds: list.trackIds.where((id) => !ids.contains(id)).toList(),
+        );
+      }
+    }
+    history.removeWhere(ids.contains);
+    listened.removeWhere((id, _) => ids.contains(id));
   }
 
   Future<void> load() async {
@@ -243,12 +284,20 @@ class MusicController extends _ControllerCore
       design = saved['design'] as String? ?? 'google';
       profileName = saved['profileName'] as String? ?? 'Меломан';
       history.addAll((saved['history'] as List? ?? []).cast<String>());
+      recentCacheLimit = ((saved['recentCacheLimit'] as num?)?.toInt() ?? 50)
+          .clamp(0, 100);
+      for (final entry in (saved['quickSkips'] as Map? ?? {}).entries) {
+        if (entry.key is String && entry.value is int) {
+          _quickSkips[entry.key] = (entry.value as int).clamp(0, 3);
+        }
+      }
       listened.addAll(
         (saved['listened'] as Map? ?? {}).map(
           (k, v) => MapEntry(k.toString(), (v as num).toInt()),
         ),
       );
     }
+    _removeBundledDemos();
     api.session = await _vault.read();
     if (session != null) {
       try {
@@ -266,31 +315,6 @@ class MusicController extends _ControllerCore
           .flushRevocations(revoke: api.revokeSession)
           .catchError((Object _) {}),
     );
-    if (!_tracks.any((t) => t.id == 'demo-aurora')) {
-      for (final demo in const [
-        ['aurora', 'Северное сияние', 'Лесная станция'],
-        ['pulse', 'Пульс леса', 'Олений оркестр'],
-        ['dawn', 'Утро над озером', 'Тихая сторона'],
-      ]) {
-        _tracks.add(
-          Track(
-            id: 'demo-${demo[0]}',
-            title: demo[1],
-            artist: demo[2],
-            source: 'asset:///assets/audio/${demo[0]}.mp3',
-            kind: 'demo',
-            durationMs: 30000,
-          ),
-        );
-      }
-      _playlists.add(
-        Playlist(
-          id: 'demo',
-          title: 'Знакомство с плеером',
-          trackIds: ['demo-aurora', 'demo-pulse', 'demo-dawn'],
-        ),
-      );
-    }
     _reindexTracks();
     playback.onNext = next;
     playback.onCompleted = completed;
@@ -299,6 +323,10 @@ class MusicController extends _ControllerCore
     _preparationEnabled = playback.runtimeType == Playback;
     if (_preparationEnabled) {
       playback.onPreparedTransition = _adoptPrepared;
+      if (Platform.isAndroid) {
+        playback.resolveArtwork = (track) =>
+            artworkCache.resolve(displayTrack(track));
+      }
     }
     _playerErrors = playback.player.stream.error.listen(_playbackFailed);
     playback.onError = _playbackFailed;
@@ -316,6 +344,7 @@ class MusicController extends _ControllerCore
         if (++_eventPlaySeconds == 30 && online) {
           unawaited(api.recordWaveEvent(current!, 'listen', seconds: 30));
         }
+        if (_eventPlaySeconds == 60) _quickSkips.remove(current!.id);
         if (++_saveTicks >= 15) {
           _saveTicks = 0;
           unawaited(save().catchError((Object e) => report(e)));
@@ -323,18 +352,13 @@ class MusicController extends _ControllerCore
       }
     });
     _poll = Timer.periodic(const Duration(seconds: 8), (_) {
-      if (session != null && !busy) {
+      if (session != null && !busy && !_backgroundSync) {
         final pendingTracks = tracks.any(
           (t) =>
               t.kind == 'server' && ['queued', 'processing'].contains(t.status),
         );
         if (pendingTracks) {
-          unawaited(
-            run(() async {
-              await sync();
-              await refreshJobs();
-            }),
-          );
+          unawaited(_syncInBackground());
         } else if (jobs.any(
           (j) => ['queued', 'running', 'waiting'].contains(j['status']),
         )) {
@@ -344,18 +368,18 @@ class MusicController extends _ControllerCore
     });
     storageBytes = await _storedBytes();
     await save();
+    unawaited(trimRecentCache());
     if (session != null) {
-      unawaited(
-        run(() async {
-          await sync();
-          await refreshJobs();
-        }),
-      );
+      unawaited(_syncInBackground());
     }
     if (requireAccount) {
       _connectionTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-        if (!_closed && _foreground && session != null && !busy) {
-          unawaited(checkConnection());
+        if (!_closed &&
+            _foreground &&
+            session != null &&
+            !busy &&
+            !_backgroundSync) {
+          unawaited(refreshConnection());
         }
       });
     }
@@ -375,6 +399,8 @@ class MusicController extends _ControllerCore
       'design': design,
       'profileName': profileName,
       'history': List<String>.from(history),
+      'recentCacheLimit': recentCacheLimit,
+      'quickSkips': Map<String, int>.of(_quickSkips),
       'listened': Map<String, int>.from(listened),
     };
     final write = _pendingSave.then((_) => store.write(snapshot));
@@ -391,13 +417,15 @@ class MusicController extends _ControllerCore
       queue.clear();
       current = null;
       jobs = [];
-      unawaited(playback.stop().catchError((Object _) {}));
+      unawaited(_stopSession().catchError((Object _) {}));
       unawaited(_vault.write(null).catchError((Object _) {}));
       connection = AccountConnection.signedOut;
       _visibleTracks = null;
     } else if (value is ApiException &&
         (value.statusCode == 0 || value.statusCode >= 500)) {
-      _setOffline();
+      // An individual API error does not establish that the account is offline.
+      if (requireAccount && session != null && online)
+        unawaited(checkConnection());
     }
     error = value.toString().replaceFirst(
       RegExp(r'^(Exception|StateError|Bad state): '),
@@ -460,12 +488,14 @@ class MusicController extends _ControllerCore
     try {
       await _playerErrors?.cancel();
       if (persist) await save();
+      await _pendingSave;
     } finally {
       api.close();
       catalog.dispose();
       metadata.dispose();
       deezer.dispose();
       recommendations.dispose();
+      _providerResolver?.dispose();
       _artworkCache?.dispose();
       try {
         await playback.close();

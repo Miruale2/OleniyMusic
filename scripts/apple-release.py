@@ -69,7 +69,7 @@ def package(app, platform, output):
             run("ditto", app, stage / app.name)
             (stage / "Applications").symlink_to("/Applications")
             dmg = output / f"{prefix}.dmg"
-            run("hdiutil", "create", "-volname", "Oleniy Music", "-srcfolder", stage,
+            run("hdiutil", "create", "-volname", "WaveSound", "-srcfolder", stage,
                 "-format", "UDZO", "-ov", dmg)
         files = [archive, dmg]
         signing = "ad-hoc; not Developer-ID-signed or notarized"
@@ -102,7 +102,7 @@ def package(app, platform, output):
         (output / f"{p.name}.sha256").write_text(f"{checksum(p)}  {p.name}\n")
     (output / f"{prefix}.json").write_text(json.dumps(manifest, indent=2) + "\n")
     (output / f"{prefix}-README.txt").write_text(
-        f"Oleniy Music {meta['version']} ({meta['build_number']})\n"
+        f"WaveSound {meta['version']} ({meta['build_number']})\n"
         f"Platform: {platform}\nSigning: {signing}\nInstallation: {installation}\n"
         "Source revision and SHA-256 checksums are in the attached JSON manifest.\n"
     )
@@ -141,7 +141,7 @@ def publish(directory, platform):
                  "iPhone IPA is unsigned and requires signing with AltStore/Sideloadly. "
                  "See each platform README/JSON for source revision and checksums.")
         current = json.loads(gh("api", "--method", "POST", f"repos/{repo}/releases",
-                                "-f", f"tag_name={meta['tag']}", "-f", f"name=Олений Music {meta['version']}",
+                                "-f", f"tag_name={meta['tag']}", "-f", f"name=WaveSound {meta['version']}",
                                 "-f", f"body={notes}", "-F", "draft=true"))
     assets = {a["name"]: a for a in current["assets"]}
     pending = []

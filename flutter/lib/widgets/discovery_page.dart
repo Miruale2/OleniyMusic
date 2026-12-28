@@ -123,9 +123,6 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
   List<Album> _albums = [];
   bool _loading = true;
   bool _albumsLoading = false;
-  bool _ranked = false;
-  bool _preferTop = true;
-  String? _topNotice;
   String? _error;
   String? _albumsError;
   int? _nextOffset;
@@ -172,26 +169,6 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
           _nextOffset = null;
         });
       } else {
-        if (!more && _preferTop) {
-          try {
-            final top = await c.deezer.songs(widget.artist);
-            if (!mounted || revision != _revision) return;
-            if (top.isNotEmpty) {
-              setState(() {
-                _tracks = top;
-                _ranked = true;
-                _nextOffset = null;
-                _topNotice = null;
-              });
-              return;
-            }
-            _topNotice =
-                'Топ этого исполнителя не найден. Показаны песни каталога.';
-          } catch (_) {
-            if (!mounted || revision != _revision) return;
-            _topNotice = 'Топ временно недоступен. Показаны песни каталога.';
-          }
-        }
         final candidateId = _resolvedArtistId.isNotEmpty
             ? _resolvedArtistId
             : widget.artistId;
@@ -207,8 +184,6 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
         };
         setState(() {
           _tracks = unique.values.toList();
-          _ranked = false;
-          if (!_preferTop) _topNotice = null;
           _nextOffset = page.nextOffset;
           if (page.artists.isNotEmpty) {
             _resolvedArtistId = page.artists.first.id;
@@ -230,7 +205,9 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       _albumsError = null;
     });
     try {
-      final albums = await c.metadata.albums(widget.artist);
+      final albums = c.libraryAlbums
+          .where((a) => a.artist.toLowerCase() == widget.artist.toLowerCase())
+          .toList();
       if (mounted) setState(() => _albums = albums);
     } catch (error) {
       if (mounted) setState(() => _albumsError = error.toString());
@@ -245,7 +222,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     try {
       // Discovery metadata contains no full stream. Controller resolves the exact
       // recording against available full tracks; never plays Apple previews.
-      await c.play(track, List<Track>.from(_tracks));
+      await c.selectTrack(track, List<Track>.from(_tracks));
       if (mounted && c.playbackError != null) _showError(c.playbackError!);
     } finally {
       if (mounted) setState(() => _starting = null);
@@ -259,7 +236,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       for (final track in _tracks) {
         if (!mounted) return;
         setState(() => _starting = track.id);
-        if (await c.play(track, List<Track>.from(_tracks))) return;
+        if (await c.selectTrack(track, List<Track>.from(_tracks))) return;
       }
       if (mounted) {
         _showError('Полные версии песен пока не найдены в доступном каталоге');
@@ -333,61 +310,21 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                           )
                         : const Icon(Icons.play_arrow),
                     label: Text(
-                      album == null
-                          ? (_ranked ? 'Слушать топ' : 'Слушать песни')
-                          : 'Слушать альбом',
+                      album == null ? 'Слушать песни' : 'Слушать альбом',
                     ),
                   ),
                   const SizedBox(height: 24),
-                  if (album == null) ...[
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        ChoiceChip(
-                          label: const Text('Топ'),
-                          selected: _preferTop,
-                          onSelected: _loading
-                              ? null
-                              : (_) {
-                                  setState(() {
-                                    _preferTop = true;
-                                    _tracks = [];
-                                  });
-                                  unawaited(_load());
-                                },
-                        ),
-                        ChoiceChip(
-                          label: const Text('Все песни'),
-                          selected: !_preferTop,
-                          onSelected: _loading
-                              ? null
-                              : (_) {
-                                  setState(() {
-                                    _preferTop = false;
-                                    _tracks = [];
-                                  });
-                                  unawaited(_load());
-                                },
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                  ],
                   Text(
-                    album == null
-                        ? (_ranked ? 'Популярные песни' : 'Песни исполнителя')
-                        : 'Треки альбома',
+                    album == null ? 'Песни исполнителя' : 'Треки альбома',
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                   const SizedBox(height: 6),
                   Text(
                     album == null
-                        ? (_ranked
-                              ? 'Топ Deezer · полные версии из вашей библиотеки и Hitmox'
-                              : _topNotice ?? 'В порядке каталога Hitmox')
+                        ? 'Яндекс Музыка · YouTube Music'
                         : album.id.startsWith('library:')
                         ? 'Из вашей библиотеки'
-                        : 'Полные версии ищутся в каталоге при воспроизведении',
+                        : 'Записи из вашей библиотеки',
                   ),
                 ],
               ),
@@ -431,67 +368,90 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   subtitle: Text(
-                    track.artist,
+                    [
+                      track.artist,
+                      if (track.providerName != null) track.providerName,
+                    ].join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                   onTap: _starting == null ? () => _play(track) : null,
-                  trailing: PopupMenuButton<String>(
-                    tooltip: 'Действия с треком',
-                    onSelected: (action) async {
-                      if (action == 'artist') {
-                        openArtist(
-                          context,
-                          c,
-                          track.artist,
-                          id: track.artistId,
-                        );
-                      }
-                      if (action == 'favorite') await c.favorite(track);
-                      if (action == 'album') {
-                        try {
-                          final metadata =
-                              await c.enrichMetadata(track) ?? track;
-                          if (!context.mounted) return;
-                          if (metadata.album.isEmpty) {
-                            _showError('Альбом для этого трека не найден');
-                            return;
-                          }
-                          openAlbum(
-                            context,
-                            c,
-                            Album(
-                              id: metadata.albumId.isEmpty
-                                  ? 'library:${metadata.artist}|${metadata.album}'
-                                  : metadata.albumId,
-                              title: metadata.album,
-                              artist: metadata.artist,
-                              artwork: metadata.artwork,
+                  trailing: c.loadingTrackId == track.id
+                      ? const SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : PopupMenuButton<String>(
+                          tooltip: 'Действия с треком',
+                          onSelected: (action) async {
+                            if (action == 'artist') {
+                              openArtist(
+                                context,
+                                c,
+                                track.artist,
+                                id: track.artistId,
+                              );
+                            }
+                            if (action == 'favorite') await c.favorite(track);
+                            if (action == 'download') await c.download(track);
+                            if (action == 'album') {
+                              try {
+                                final metadata =
+                                    await c.enrichMetadata(track) ?? track;
+                                if (!context.mounted) return;
+                                if (metadata.album.isEmpty) {
+                                  _showError(
+                                    'Альбом для этого трека не найден',
+                                  );
+                                  return;
+                                }
+                                openAlbum(
+                                  context,
+                                  c,
+                                  Album(
+                                    id: metadata.albumId.isEmpty
+                                        ? 'library:${metadata.artist}|${metadata.album}'
+                                        : metadata.albumId,
+                                    title: metadata.album,
+                                    artist: metadata.artist,
+                                    artwork: metadata.artwork,
+                                  ),
+                                );
+                              } catch (e) {
+                                _showError(e.toString());
+                              }
+                            }
+                          },
+                          itemBuilder: (_) => [
+                            PopupMenuItem(
+                              value: 'favorite',
+                              child: Text(
+                                track.liked
+                                    ? 'Убрать из избранного'
+                                    : 'В избранное',
+                              ),
                             ),
-                          );
-                        } catch (e) {
-                          _showError(e.toString());
-                        }
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: 'favorite',
-                        child: Text(
-                          track.liked ? 'Убрать из избранного' : 'В избранное',
+                            if (track.artist.isNotEmpty)
+                              const PopupMenuItem(
+                                value: 'artist',
+                                child: Text('Перейти к исполнителю'),
+                              ),
+                            const PopupMenuItem(
+                              value: 'album',
+                              child: Text('Открыть альбом'),
+                            ),
+                            if (track.providerLink != null &&
+                                (track.localPath == null || track.cached))
+                              PopupMenuItem(
+                                value: 'download',
+                                child: Text(
+                                  track.cached
+                                      ? 'Сохранить для офлайн'
+                                      : 'Скачать для офлайн',
+                                ),
+                              ),
+                          ],
                         ),
-                      ),
-                      if (track.artist.isNotEmpty)
-                        const PopupMenuItem(
-                          value: 'artist',
-                          child: Text('Перейти к исполнителю'),
-                        ),
-                      const PopupMenuItem(
-                        value: 'album',
-                        child: Text('Открыть альбом'),
-                      ),
-                    ],
-                  ),
                 );
               },
             ),

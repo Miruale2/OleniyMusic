@@ -103,7 +103,7 @@ class OleniyApp extends StatelessWidget {
     builder: (context, _) => ArtworkScope(
       cache: controller.artworkCache,
       child: MaterialApp(
-        title: 'Олений Music',
+        title: 'WaveSound',
         debugShowCheckedModeBanner: false,
         theme: buildTheme(controller.design, Brightness.light),
         darkTheme: buildTheme(controller.design, Brightness.dark),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:audio_service/audio_service.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart' as mk;
@@ -82,6 +83,11 @@ class Engine implements mk.Player {
   }
 
   @override
+  Future<void> pause() async {
+    state = state.copyWith(playing: false);
+  }
+
+  @override
   Future<void> stop() async {
     state = state.copyWith(playing: false, playlist: const mk.Playlist([]));
   }
@@ -116,6 +122,69 @@ void main() {
     artist: 'Artist',
     source: 'https://audio.test/c.mp3',
   );
+
+  test(
+    'headset pause, next, previous, resume and explicit session release',
+    () async {
+      final engine = Engine();
+      final handler = Playback(engine: engine, retainOnStop: true);
+      addTearDown(handler.close);
+      handler.onNext = () => handler.open(b, b.source);
+      handler.onPrevious = () => handler.open(a, a.source);
+      await handler.open(a, a.source);
+      await handler.prepareNext(b, b.source);
+      await handler.click();
+      expect(handler.playbackState.value.playing, isFalse);
+      expect(handler.mediaItem.value?.id, 'a');
+      await handler.click(MediaButton.next);
+      expect(handler.playbackState.value.playing, isTrue);
+      expect(handler.mediaItem.value?.id, 'b');
+      await handler.pause();
+      await handler.click(MediaButton.previous);
+      expect(handler.mediaItem.value?.id, 'a');
+      await handler.pause();
+      await handler.click();
+      expect(handler.playbackState.value.playing, isTrue);
+      await handler.stop();
+      expect(handler.playbackState.value.playing, isFalse);
+      expect(handler.mediaItem.value?.id, 'a');
+      await handler.play();
+      expect(handler.playbackState.value.playing, isTrue);
+      await handler.releaseSession();
+      expect(handler.mediaItem.value, isNull);
+    },
+  );
+
+  test(
+    'Bluetooth sees cached cover on first metadata event and no stale cover on a miss',
+    () async {
+      final handler = Playback(engine: Engine());
+      addTearDown(handler.close);
+      handler.resolveArtwork = (track) async =>
+          track.id == a.id ? '/cache/a.jpg' : null;
+      final first = handler.mediaItem.firstWhere((item) => item?.id == a.id);
+      await handler.open(a, a.source);
+      expect((await first)?.artUri, Uri.file('/cache/a.jpg'));
+      await handler.prepareNext(b, b.source);
+      final second = handler.mediaItem.firstWhere((item) => item?.id == b.id);
+      await handler.open(b, b.source);
+      expect((await second)?.artUri, isNull);
+    },
+  );
+
+  test('media session clears stale artwork when skipping', () async {
+    final handler = Playback(engine: Engine());
+    addTearDown(handler.close);
+    await handler.open(a, a.source);
+    handler.updateMetadata(a, artworkPath: '/cache/a.jpg');
+    await handler.pause();
+    expect(handler.mediaItem.value?.artUri, Uri.file('/cache/a.jpg'));
+    await handler.open(b, b.source);
+    handler.updateMetadata(a, artworkPath: '/cache/late.jpg');
+    expect(handler.mediaItem.value?.artUri, isNull);
+    handler.updateMetadata(b, artworkPath: '/cache/b.jpg');
+    expect(handler.mediaItem.value?.artUri, Uri.file('/cache/b.jpg'));
+  });
 
   test(
     'manual next reuses queued native media instead of reopening decoder',

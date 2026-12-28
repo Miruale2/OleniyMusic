@@ -94,6 +94,10 @@ class _Controller extends ChangeNotifier implements MusicController {
   @override
   bool waveLoading = false;
   @override
+  bool get offlineOnly => false;
+  @override
+  AccountConnection get connection => AccountConnection.online;
+  @override
   String waveTitle = 'Моя волна';
   @override
   String? waveStatus;
@@ -153,7 +157,12 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData(platform: TargetPlatform.macOS),
-        home: MusicShell(controller: controller),
+        home: Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: MusicShell(controller: controller),
+          ),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -209,7 +218,7 @@ void main() {
     tester.view.physicalSize = const Size(1100, 820);
     await tester.pumpAndSettle();
     expect(find.byType(NavigationBar), findsNothing);
-    expect(find.text('Олений'), findsOneWidget);
+    expect(find.text('WaveSound'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

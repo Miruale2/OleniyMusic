@@ -6,8 +6,12 @@ mixin _FullPlayer on _ShellState {
     final platform = Theme.of(context).platform;
     if (platform == TargetPlatform.android ||
         platform == TargetPlatform.macOS) {
-      Widget player(BuildContext playerContext) => MobilePlayer(
+      Widget player(
+        BuildContext playerContext, {
+        ScrollController? scrollController,
+      }) => MobilePlayer(
         controller: c,
+        scrollController: scrollController,
         onArtist: () {
           final track = c.current;
           Navigator.pop(playerContext);
@@ -44,10 +48,18 @@ mixin _FullPlayer on _ShellState {
           context: context,
           isScrollControlled: true,
           useSafeArea: true,
+          enableDrag: false,
           showDragHandle: false,
-          builder: (sheetContext) => SizedBox(
-            height: MediaQuery.sizeOf(sheetContext).height * .96,
-            child: player(sheetContext),
+          builder: (_) => DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: .96,
+            minChildSize: .66,
+            maxChildSize: .96,
+            snap: true,
+            snapAnimationDuration: const Duration(milliseconds: 180),
+            shouldCloseOnMinExtent: true,
+            builder: (context, scrollController) =>
+                player(context, scrollController: scrollController),
           ),
         );
       }

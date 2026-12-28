@@ -12,11 +12,13 @@ import (
 
 type Scanner interface{ Scan(...any) error }
 
-const TrackColumns = "t.id,t.owner_id,t.title,t.artist,t.album,t.status,t.bitrate,t.duration_ms,t.original_bytes,t.encoded_bytes,t.error"
+const TrackColumns = "t.id,t.owner_id,t.title,t.artist,t.album,t.status,t.bitrate,t.duration_ms,t.original_bytes,t.encoded_bytes,t.error," +
+	"COALESCE((SELECT MIN(st.provider) FROM source_tracks st WHERE st.owner_id=t.owner_id AND st.track_id=t.id),'')," +
+	"COALESCE((SELECT MIN(st.external_id) FROM source_tracks st WHERE st.owner_id=t.owner_id AND st.track_id=t.id AND st.provider='yandex'),'')"
 
 func ScanTrack(r Scanner) (domain.Track, error) {
 	var t domain.Track
-	err := r.Scan(&t.ID, &t.OwnerID, &t.Title, &t.Artist, &t.Album, &t.Status, &t.Bitrate, &t.DurationMS, &t.OriginalBytes, &t.EncodedBytes, &t.Error)
+	err := r.Scan(&t.ID, &t.OwnerID, &t.Title, &t.Artist, &t.Album, &t.Status, &t.Bitrate, &t.DurationMS, &t.OriginalBytes, &t.EncodedBytes, &t.Error, &t.SourceProvider, &t.YandexID)
 	t.Presentation()
 	return t, err
 }

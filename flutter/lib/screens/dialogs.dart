@@ -114,7 +114,7 @@ mixin _Dialogs on _ShellState {
                 onTap: () {
                   Navigator.pop(context);
                   unawaited(c.startYandex());
-                  navigate(5);
+                  navigate(6);
                 },
               ),
             ListTile(

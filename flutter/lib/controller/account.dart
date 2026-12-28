@@ -4,24 +4,56 @@ part of '../controller.dart';
 mixin _Account on _ControllerCore, _Library {
   void setForeground(bool value) {
     _foreground = value;
-    if (value && session != null) unawaited(checkConnection());
+    if (value && session != null) unawaited(refreshConnection());
   }
 
-  void _setOffline() {
-    if (!requireAccount || session == null) return;
-    final changed = connection != AccountConnection.offline;
-    connection = AccountConnection.offline;
-    _visibleTracks = null;
-    if (changed) {
-      stopWave();
-      if (current != null && current!.localPath == null) {
-        _playRevision++;
-        current = null;
-        queue.clear();
-        unawaited(playback.stop().catchError((Object _) {}));
-      }
+  Future<void> _syncInBackground() async {
+    if (_closed || busy || _accountChanging || _backgroundSync) return;
+    final revision = _sessionRevision;
+    _backgroundSync = true;
+    try {
+      await sync();
+      if (!_closed && revision == _sessionRevision) await refreshJobs();
+    } catch (error) {
+      if (!_closed && revision == _sessionRevision) report(error);
+    } finally {
+      _backgroundSync = false;
       notifyListeners();
     }
+  }
+
+  Future<void> refreshConnection() async {
+    if (connection == AccountConnection.offline) {
+      await _syncInBackground();
+    } else {
+      await checkConnection();
+    }
+  }
+
+  int? _failedCheckRevision;
+
+  void _connectionFailed() {
+    if (!requireAccount ||
+        session == null ||
+        connection == AccountConnection.offline)
+      return;
+    // A single missed heartbeat must not interrupt an established session.
+    if (connection == AccountConnection.online &&
+        _failedCheckRevision != _sessionRevision) {
+      _failedCheckRevision = _sessionRevision;
+      return;
+    }
+    connection = AccountConnection.offline;
+    _visibleTracks = null;
+    _catalogRevision++;
+    catalogBusy = false;
+    catalogQuery = '';
+    catalogTracks = [];
+    catalogArtists = [];
+    discovery = const DiscoverySearch();
+    // Existing playback can finish from its buffer. The queue checks the
+    // connection before opening each subsequent track.
+    notifyListeners();
   }
 
   @override
@@ -43,6 +75,7 @@ mixin _Account on _ControllerCore, _Library {
         }
         await _vault.write(value);
         if (_closed || revision != _sessionRevision) return false;
+        _failedCheckRevision = null;
         connection = AccountConnection.online;
         _visibleTracks = null;
         notifyListeners();
@@ -53,7 +86,7 @@ mixin _Account on _ControllerCore, _Library {
             report(error);
             await _vault.write(null);
           } else {
-            _setOffline();
+            _connectionFailed();
           }
         }
         return false;
@@ -102,7 +135,7 @@ mixin _Account on _ControllerCore, _Library {
       stopWave();
       _sessionRevision++;
       _playRevision++;
-      await playback.stop();
+      await _stopSession();
       current = null;
       queue.clear();
       api.session = newSession;
@@ -135,7 +168,7 @@ mixin _Account on _ControllerCore, _Library {
       _visibleTracks = null;
       await _vault.write(null);
       notifyListeners();
-      await playback.stop();
+      await _stopSession();
       current = null;
       queue.clear();
       try {
@@ -161,7 +194,21 @@ mixin _Account on _ControllerCore, _Library {
     }
   }
 
-  Future<void> sync() async {
+  Future<void>? _pendingSync;
+  int? _syncRevision;
+
+  Future<void> sync() {
+    final pending = _pendingSync;
+    if (pending != null && _syncRevision == _sessionRevision) return pending;
+    _syncRevision = _sessionRevision;
+    late final Future<void> task;
+    task = _syncLibrary().whenComplete(() {
+      if (identical(_pendingSync, task)) _pendingSync = null;
+    });
+    return _pendingSync = task;
+  }
+
+  Future<void> _syncLibrary() async {
     if (session == null) return;
     final revision = _sessionRevision;
     if (!await checkConnection()) return;
@@ -173,6 +220,7 @@ mixin _Account on _ControllerCore, _Library {
     _tracks.removeWhere(
       (t) =>
           t.scope == session!.scope &&
+          t.kind == 'server' &&
           !ids.contains(t.id) &&
           t.localPath == null,
     );
@@ -182,6 +230,7 @@ mixin _Account on _ControllerCore, _Library {
       _upsert(
         track.copyWith(
           localPath: old?.localPath,
+          cached: old?.cached ?? false,
           artwork: old?.artwork,
           album: track.album.isNotEmpty ? track.album : old?.album,
           albumId: old?.albumId,

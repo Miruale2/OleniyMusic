@@ -19,7 +19,7 @@ class ApiException implements Exception {
 }
 
 class ApiClient {
-  static const defaultBase = 'https://music.oleny.fun';
+  static const defaultBase = 'https://music.astolfo.ru';
   final http.Client _client;
   final bool _ownsClient;
   final Duration timeout;
@@ -488,6 +488,8 @@ class ApiClient {
             status: item['status'] as String? ?? 'ready',
             source: _streamUri(remoteId, current).toString(),
             kind: 'server',
+            yandexId: item['yandex_id'] as String? ?? '',
+            sourceProvider: item['source_provider'] as String? ?? '',
             scope: current.scope,
           ),
         );
