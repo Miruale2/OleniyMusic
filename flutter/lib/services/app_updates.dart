@@ -31,8 +31,8 @@ class AppUpdates {
       _ownsClient = client == null,
       platform = platform ?? currentPlatform;
 
-  static const currentVersion = '1.4.3';
-  static const currentBuild = 26;
+  static const currentVersion = '1.5.0';
+  static const currentBuild = 27;
   static const releases = 'https://github.com/Miruale2/OleniyMusic/releases';
   static const certificateSha256 =
       '64e6dd07529381caa08d5ac29034a012f635a1e52b0287964bd064c828fdda33';

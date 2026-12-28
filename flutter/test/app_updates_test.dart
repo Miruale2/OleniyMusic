@@ -7,8 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:oleniy_music/services/app_updates.dart';
 
-const version = '1.4.4';
-const build = 27;
+const version = '1.5.1';
+const build = 28;
 const tag = 'android-v$version';
 const prefix = 'Oleniy-Music-$version';
 final bytes = List<int>.generate(2048, (i) => i % 256);
