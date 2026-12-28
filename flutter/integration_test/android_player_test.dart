@@ -123,6 +123,12 @@ void main() {
           await controller.next();
           expect(controller.waveFeedback.skips, isNotEmpty);
           await controller.playback.stop();
+          expect(controller.playback.player.state.playing, isFalse);
+          if (Platform.isAndroid) {
+            // Android headset Stop retains the current session as paused.
+            expect(controller.waveActive, isTrue);
+          }
+          controller.stopWave();
           expect(controller.waveActive, isFalse);
         }
         expect(tester.takeException(), isNull);
