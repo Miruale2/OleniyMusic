@@ -49,6 +49,31 @@ void main() {
       );
       try {
         await controller.load();
+        // Wave discovery intentionally excludes bundled demo tracks. Build a
+        // tiny real local library so this integration test exercises the same
+        // playback path as a signed-in user with downloaded music.
+        final audio = await rootBundle.load('assets/audio/aurora.mp3');
+        final fixtures = <Track>[];
+        for (var index = 0; index < 2; index++) {
+          final file = File('${directory.path}/wave-fixture-$index.mp3');
+          await file.writeAsBytes(
+            audio.buffer.asUint8List(audio.offsetInBytes, audio.lengthInBytes),
+          );
+          final id = 'wave-fixture-$index';
+          await controller.commitOffline(
+            Track(
+              id: id,
+              title: 'Wave fixture ${index + 1}',
+              artist: 'Integration test',
+              source: file.path,
+              localPath: file.path,
+            ),
+          );
+          await file.delete();
+          fixtures.add(
+            controller.tracks.singleWhere((track) => track.id == id),
+          );
+        }
         if (Platform.isAndroid) {
           const updates = MethodChannel('dev.oleniy.music/updates');
           expect(await updates.invokeMethod<bool>('unmetered'), isA<bool>());
@@ -70,10 +95,9 @@ void main() {
         }
         await tester.pumpWidget(OleniyApp(controller: controller));
         await tester.pump(const Duration(milliseconds: 600));
-        final demos = controller.tracks.where((t) => t.kind == 'demo').toList();
         await controller.startWave();
         expect(controller.waveActive, isTrue);
-        expect(controller.current?.id, demos.first.id);
+        expect(controller.current?.id, fixtures.first.id);
         await tester.pump(const Duration(seconds: 1));
         await controller.playback.player.stream.position
             .firstWhere((d) => d.inMilliseconds > 100)
@@ -83,17 +107,17 @@ void main() {
         await tester.pump(const Duration(milliseconds: 700));
         if (Platform.isAndroid || Platform.isMacOS) {
           expect(find.byType(MobilePlayer), findsOneWidget);
-          expect(find.text('Пульс леса'), findsNothing);
+          expect(find.text(fixtures.first.title), findsOneWidget);
           final queue = find.text('Очередь');
           await tester.ensureVisible(queue);
           await tester.tap(queue);
           await tester.pump(const Duration(milliseconds: 500));
-          expect(find.text('Пульс леса'), findsOneWidget);
-          await tester.tap(find.text('Пульс леса'));
+          expect(find.text(fixtures[1].title), findsOneWidget);
+          await tester.tap(find.text(fixtures[1].title));
           await tester.pump(const Duration(milliseconds: 600));
-          expect(controller.current?.id, demos[1].id);
+          expect(controller.current?.id, fixtures[1].id);
           expect(controller.waveActive, isTrue);
-          expect(find.text('Пульс леса'), findsWidgets);
+          expect(find.text(fixtures[1].title), findsWidgets);
           await controller.completed();
           expect(controller.waveFeedback.skips, isEmpty);
           await controller.next();
