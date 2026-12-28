@@ -65,6 +65,7 @@ class EmptyRecommendations extends Recommendations {
     int limit = 30,
     Duration discoveryBudget = const Duration(seconds: 24),
   }) async {
+    if (seed != null) return [song('similar', seed.artist)];
     exclusions.add(Set.of(excludedArtists));
     explorations.add(exploration);
     return const [];
@@ -96,6 +97,17 @@ void main() {
     await controller.close(persist: false);
     await directory.delete(recursive: true);
   });
+  test('search completion seeds wave after a manual skip', () async {
+    final results = [song('one', 'A'), song('two', 'B'), song('three', 'C')];
+    await controller.playSearchResult(results.first, results);
+    await controller.next();
+    expect(controller.waveActive, isFalse);
+    await controller.completed();
+    expect(controller.current?.artist, 'B');
+    expect(controller.waveActive, isTrue);
+    expect(playback.opened, ['one', 'two', 'similar']);
+  });
+
   test(
     'four manual skips replace artist and remove their pending songs',
     () async {

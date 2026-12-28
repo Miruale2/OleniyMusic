@@ -108,11 +108,18 @@ mixin _PlayerQueue on _ControllerCore, _Library {
     return play(track, items);
   }
 
+  Future<bool> playSearchResult(Track track, List<Track> items) =>
+      _play(track, items, fromSearch: true);
+
   @override
-  Future<bool> play(
+  Future<bool> play(Track track, List<Track> items, {bool keepWave = false}) =>
+      _play(track, items, keepWave: keepWave);
+
+  Future<bool> _play(
     Track track,
     List<Track> items, {
     bool keepWave = false,
+    bool fromSearch = false,
   }) async {
     if (_closed || _accountChanging) return false;
     if (!signedIn) {
@@ -141,6 +148,7 @@ mixin _PlayerQueue on _ControllerCore, _Library {
           : items,
     );
     final revision = ++_playRevision;
+    _searchRevision = fromSearch ? revision : null;
     _openingRevision = revision;
     try {
       final selected = displayTrack(track);
@@ -155,7 +163,8 @@ mixin _PlayerQueue on _ControllerCore, _Library {
       }
       notifyListeners();
       final pending = _nextPreparation;
-      if (_preparationEnabled && _nextPreparationId != track.id) {
+      if (_preparationEnabled &&
+          (fromSearch || _nextPreparationId != track.id)) {
         _preparationRevision++;
         _nextPreparation = null;
         _nextPreparationId = null;
@@ -222,6 +231,7 @@ mixin _PlayerQueue on _ControllerCore, _Library {
       return true;
     } catch (e) {
       if (revision == _playRevision) {
+        _searchRevision = null;
         playbackError = e.toString();
         report(e);
       }
@@ -261,7 +271,8 @@ mixin _PlayerQueue on _ControllerCore, _Library {
   }
 
   Future<void> _prepareFollowing() async {
-    if (!_preparationEnabled ||
+    if (_searchRevision == _playRevision ||
+        !_preparationEnabled ||
         _openingRevision != null ||
         playbackError != null ||
         _closed ||
@@ -471,6 +482,11 @@ mixin _PlayerQueue on _ControllerCore, _Library {
       await _replayCurrent(expectedPlayRevision, waveRevision);
       return;
     }
+    if (!manual && _searchRevision == _playRevision) {
+      if (_openingRevision != null || waveLoading) return;
+      await _startSearchWave(current!);
+      return;
+    }
     for (var refillPass = 0; refillPass < 2; refillPass++) {
       final index = queue.indexWhere((t) => t.id == current!.id);
       var nextIndex = index;
@@ -492,11 +508,13 @@ mixin _PlayerQueue on _ControllerCore, _Library {
           continue;
         }
         final before = _playRevision;
-        final success = await play(
-          candidate,
-          List<Track>.from(queue),
-          keepWave: waveActive,
-        );
+        final success = _searchRevision == _playRevision
+            ? await playSearchResult(candidate, List.of(queue))
+            : await play(
+                candidate,
+                List<Track>.from(queue),
+                keepWave: waveActive,
+              );
         if (_closed ||
             _accountChanging ||
             _waveRevision != waveRevision ||
@@ -554,11 +572,12 @@ mixin _PlayerQueue on _ControllerCore, _Library {
       return;
     }
     final index = queue.indexWhere((t) => t.id == current!.id);
-    await play(
-      queue[(index - 1 + queue.length) % queue.length],
-      List<Track>.from(queue),
-      keepWave: waveActive,
-    );
+    final previous = queue[(index - 1 + queue.length) % queue.length];
+    if (_searchRevision == _playRevision) {
+      await playSearchResult(previous, List.of(queue));
+      return;
+    }
+    await play(previous, List<Track>.from(queue), keepWave: waveActive);
   }
 
   void toggleShuffle() {

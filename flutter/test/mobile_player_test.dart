@@ -10,6 +10,7 @@ import 'package:oleniy_music/models.dart';
 import 'package:oleniy_music/services/playback.dart';
 import 'package:oleniy_music/widgets/artwork.dart';
 import 'package:oleniy_music/widgets/mobile_player.dart';
+import 'package:oleniy_music/widgets/player_bar.dart';
 
 const _track = Track(
   id: 'current',
@@ -236,6 +237,25 @@ void main() {
     controller.notifyListeners();
     await tester.pumpAndSettle();
     expect(find.text('Открыть в YouTube Music'), findsNothing);
+  });
+
+  testWidgets('horizontal swipes change tracks in full and mini players', (
+    tester,
+  ) async {
+    await _pumpPlayer(tester, controller);
+    await tester.drag(find.byType(Artwork), const Offset(-140, 3));
+    expect(controller.nextCalls, 1);
+    await tester.drag(find.byType(Artwork), const Offset(140, 3));
+    expect(controller.previousCalls, 1);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: PlayerBar(controller: controller)),
+      ),
+    );
+    await tester.drag(find.byType(Artwork), const Offset(-140, 2));
+    await tester.drag(find.byType(Artwork), const Offset(140, 2));
+    expect(controller.nextCalls, 2);
+    expect(controller.previousCalls, 2);
   });
 
   for (final layout in [

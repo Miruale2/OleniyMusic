@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../controller.dart';
 import '../models.dart';
 import 'artwork.dart';
+import 'track_swipe.dart';
 
 String time(Duration duration) {
   final seconds = duration.inSeconds.clamp(0, 999999);
@@ -120,33 +121,38 @@ class PlayerBar extends StatelessWidget {
           children: [
             Expanded(
               flex: 3,
-              child: InkWell(
-                onTap: onExpand,
-                child: Row(
-                  children: [
-                    Artwork(track: track, size: 42),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            track.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          Text(
-                            track.artist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ],
+              child: TrackSwipe(
+                controller: controller,
+                child: InkWell(
+                  onTap: onExpand,
+                  child: Row(
+                    children: [
+                      Artwork(track: track, size: 42),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              track.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              track.artist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

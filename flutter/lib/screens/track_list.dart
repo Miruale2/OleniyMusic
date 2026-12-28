@@ -86,7 +86,9 @@ mixin _TrackList on _ShellState {
                 ),
             ],
           ),
-          onTap: () => c.selectTrack(track, items),
+          onTap: () => page == 1
+              ? c.playSearchResult(track, items)
+              : c.selectTrack(track, items),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [

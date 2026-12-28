@@ -346,7 +346,11 @@ class _WaveHero extends StatelessWidget {
       child: Stack(
         alignment: Alignment.center,
         children: [
-          const Positioned.fill(child: _WaveHalo()),
+          Positioned.fill(
+            child: _WaveHalo(
+              c.current == null ? null : c.displayTrack(c.current!),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 22),
             child: Column(
@@ -446,7 +450,8 @@ class _WaveHero extends StatelessWidget {
 }
 
 class _WaveHalo extends StatefulWidget {
-  const _WaveHalo();
+  const _WaveHalo(this.track);
+  final Track? track;
   @override
   State<_WaveHalo> createState() => _WaveHaloState();
 }
@@ -458,9 +463,55 @@ class _WaveHaloState extends State<_WaveHalo>
     duration: const Duration(seconds: 14),
   );
 
+  Color? accent;
+  int generation = 0;
+
+  @override
+  void didUpdateWidget(_WaveHalo oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.track?.id != widget.track?.id ||
+        oldWidget.track?.artwork != widget.track?.artwork) {
+      _updateColor();
+    }
+  }
+
+  void _updateColor() {
+    final track = widget.track;
+    final request = ++generation;
+    accent = track == null
+        ? null
+        : HSVColor.fromAHSV(
+            1,
+            (track.id.hashCode % 360).toDouble(),
+            .8,
+            1,
+          ).toColor();
+    final cache = ArtworkScope.maybeOf(context);
+    if (track == null || cache == null) return;
+    unawaited(() async {
+      try {
+        final path = await cache.resolve(track);
+        if (!mounted || generation != request || path == null) return;
+        final scheme = await ColorScheme.fromImageProvider(
+          provider: FileImage(File(path)),
+          brightness: Brightness.dark,
+        );
+        if (!mounted || generation != request) return;
+        setState(
+          () => accent = HSVColor.fromColor(
+            scheme.primary,
+          ).withSaturation(.78).withValue(1).toColor(),
+        );
+      } catch (_) {
+        // A missing cover keeps the track-specific fallback palette.
+      }
+    }());
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _updateColor();
     if (MediaQuery.disableAnimationsOf(context)) {
       phase.stop();
     } else if (!phase.isAnimating) {
@@ -475,12 +526,30 @@ class _WaveHaloState extends State<_WaveHalo>
   }
 
   @override
-  Widget build(BuildContext context) =>
-      RepaintBoundary(child: CustomPaint(painter: _HaloPainter(phase)));
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: TweenAnimationBuilder<Color?>(
+      tween: ColorTween(end: accent ?? const Color(0xFFFF505D)),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 650),
+      builder: (_, color, _) => CustomPaint(
+        painter: _HaloPainter(phase, accent == null ? null : color),
+      ),
+    ),
+  );
 }
 
 class _HaloPainter extends CustomPainter {
-  _HaloPainter(this.phase) : super(repaint: phase);
+  _HaloPainter(this.phase, this.accent) : super(repaint: phase);
+  final Color? accent;
+  late final palette = accent == null
+      ? spectrum
+      : [
+          for (final offset in [0, 26, 64, 15, -45, -90, -50, -18, 0])
+            HSVColor.fromColor(accent!)
+                .withHue((HSVColor.fromColor(accent!).hue + offset) % 360)
+                .toColor(),
+        ];
   final Animation<double> phase;
   static const spectrum = [
     Color(0xFFFF505D),
@@ -502,7 +571,7 @@ class _HaloPainter extends CustomPainter {
     final h = size.height * .35;
     final bounds = Rect.fromCenter(center: center, width: w * 2, height: h * 2);
     final shader = SweepGradient(
-      colors: spectrum,
+      colors: palette,
       transform: GradientRotation(t),
     ).createShader(bounds);
     canvas.save();
@@ -577,5 +646,6 @@ class _HaloPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_HaloPainter oldDelegate) => oldDelegate.phase != phase;
+  bool shouldRepaint(_HaloPainter oldDelegate) =>
+      oldDelegate.phase != phase || oldDelegate.accent != accent;
 }

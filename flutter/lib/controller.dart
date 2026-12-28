@@ -169,6 +169,7 @@ abstract class _ControllerCore extends ChangeNotifier {
   int storageBytes = 0;
   int _catalogRevision = 0;
   int _playRevision = 0;
+  int? _searchRevision;
   int _sessionRevision = 0;
   Timer? _timer;
   Timer? _poll;
@@ -187,6 +188,7 @@ abstract class _ControllerCore extends ChangeNotifier {
   Future<void> run(Future<void> Function() action);
   Future<bool> checkConnection();
   void stopWave();
+  Future<void> _startSearchWave(Track seed);
   Future<void> refillWave();
   bool _waveEligible(Track track);
   Future<void> completed();

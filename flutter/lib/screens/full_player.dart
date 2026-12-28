@@ -44,30 +44,23 @@ mixin _FullPlayer on _ShellState {
           ),
         );
       } else {
-        const minExtent = .42;
         showModalBottomSheet<void>(
           context: context,
           isScrollControlled: true,
           useSafeArea: true,
+          enableDrag: false,
           showDragHandle: false,
-          builder: (sheetContext) =>
-              NotificationListener<DraggableScrollableNotification>(
-                onNotification: (notification) {
-                  if (notification.extent <= minExtent + .005 &&
-                      notification.extent < notification.initialExtent) {
-                    Navigator.of(sheetContext).maybePop();
-                  }
-                  return false;
-                },
-                child: DraggableScrollableSheet(
-                  expand: false,
-                  initialChildSize: .96,
-                  minChildSize: minExtent,
-                  maxChildSize: .96,
-                  builder: (context, scrollController) =>
-                      player(context, scrollController: scrollController),
-                ),
-              ),
+          builder: (_) => DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: .96,
+            minChildSize: .66,
+            maxChildSize: .96,
+            snap: true,
+            snapAnimationDuration: const Duration(milliseconds: 180),
+            shouldCloseOnMinExtent: true,
+            builder: (context, scrollController) =>
+                player(context, scrollController: scrollController),
+          ),
         );
       }
       return;

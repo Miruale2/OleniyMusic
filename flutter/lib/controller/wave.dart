@@ -15,6 +15,7 @@ mixin _Wave on _ControllerCore, _Library {
 
   @override
   void stopWave() {
+    _searchRevision = null;
     _preparationRevision++;
     _nextPreparation = null;
     _nextPreparationId = null;
@@ -61,7 +62,12 @@ mixin _Wave on _ControllerCore, _Library {
     return mix.sequence(ranked, limit, previous: previous);
   }
 
+  @override
+  Future<void> _startSearchWave(Track seed) =>
+      startWave(seed: seed, afterSearch: true);
+
   Future<void> startWave({
+    bool afterSearch = false,
     Track? seed,
     WaveMode mode = WaveMode.balanced,
   }) async {
@@ -87,7 +93,23 @@ mixin _Wave on _ControllerCore, _Library {
 
     notifyListeners();
     try {
-      final ranked = await _mixWave(mode, seed, 30);
+      var ranked = await _mixWave(mode, seed, 30);
+      if (afterSearch &&
+          ranked.isEmpty &&
+          seed != null &&
+          !_closed &&
+          revision == _waveRevision &&
+          playIntent == _playRevision) {
+        // Keep the station going even when the library has only one song by this artist.
+        final recording = Recommendations.recordingKey(seed);
+        ranked = (await _mixWave(
+          mode,
+          null,
+          30,
+          exclude: {seed.id},
+        )).where((t) => Recommendations.recordingKey(t) != recording).toList();
+        seed = null;
+      }
       if (_closed ||
           revision != _waveRevision ||
           _accountChanging ||
