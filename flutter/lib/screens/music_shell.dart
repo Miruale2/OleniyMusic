@@ -1,4 +1,8 @@
-import 'dart:io' show File;
+import 'social_page.dart';
+import 'dart:io' show Platform;
+import '../widgets/cover_accent.dart';
+import '../app_theme.dart';
+import '../widgets/halo_motion.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -41,6 +45,7 @@ class MusicShell extends StatefulWidget {
 abstract class _ShellState extends State<MusicShell>
     with WidgetsBindingObserver {
   MusicController get c => widget.controller;
+  bool playerOpen = false;
   int page = 0;
   String filter = '';
   final search = TextEditingController();
@@ -109,9 +114,51 @@ class _MusicShellState extends _ShellState
     c.addListener(onController);
   }
 
+  bool _miniMoving = false;
+  bool _refreshPending = false;
+  final _miniRevision = ValueNotifier<int>(0);
+  final _pageRevision = ValueNotifier<int>(0);
+  Object? _builtShell;
+  Object get _shellState => (
+    c.design,
+    c.animationsEnabled,
+    c.current != null,
+    c.connection,
+    c.session,
+    c.profileName,
+    c.busy,
+    c.busy ? c.progress : '',
+  );
+
+  void _refreshPage({required bool updateBar}) {
+    if (_builtShell != _shellState) {
+      setState(() {});
+      return;
+    }
+    _pageRevision.value++;
+    if (updateBar && c.current != null) _miniRevision.value++;
+  }
+
+  // Wait for the actual last frame, including interrupted drags and cancels.
+  void _onMiniSwipe(bool moving) {
+    if (!mounted) return;
+    _miniMoving = moving;
+    if (!moving && _refreshPending) {
+      _refreshPending = false;
+      if (!playerOpen) _refreshPage(updateBar: false);
+    }
+  }
+
   void onController() {
     if (!mounted) return;
-    setState(() {});
+    if (!playerOpen) {
+      if (!_miniMoving) {
+        _refreshPage(updateBar: true);
+      } else {
+        _refreshPending = true;
+        _miniRevision.value++;
+      }
+    }
     if (c.error == null) return;
     final message = c.error!;
     c.clearError();
@@ -140,6 +187,8 @@ class _MusicShellState extends _ShellState
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     c.removeListener(onController);
+    _miniRevision.dispose();
+    _pageRevision.dispose();
     search.dispose();
     debounce?.cancel();
     super.dispose();
@@ -289,6 +338,7 @@ class _MusicShellState extends _ShellState
 
   @override
   Widget build(BuildContext context) {
+    _builtShell = _shellState;
     final theme = Theme.of(context);
 
     return PopScope(
@@ -297,8 +347,24 @@ class _MusicShellState extends _ShellState
         if (!didPop) navigate(page == 1 ? previousPage : 0);
       },
       child: Theme(
-        data: page == 0 ? _homeTheme : theme,
-        child: Builder(builder: _content),
+        data:
+            page == 0 &&
+                (c.design == 'google' ||
+                    c.design == 'forest' ||
+                    theme.brightness == Brightness.light)
+            ? _homeTheme
+            : theme,
+        child: TickerMode(
+          enabled: !playerOpen,
+          child: MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations:
+                  !c.animationsEnabled ||
+                  MediaQuery.disableAnimationsOf(context),
+            ),
+            child: Builder(builder: _content),
+          ),
+        ),
       ),
     );
   }
@@ -445,14 +511,32 @@ class _MusicShellState extends _ShellState
                               ),
                           ],
                         ),
-                      Expanded(child: pageBody(context, wide)),
+                      Expanded(
+                        child: ListenableBuilder(
+                          listenable: _pageRevision,
+                          builder: (context, _) => pageBody(context, wide),
+                        ),
+                      ),
                       if (c.current != null &&
                           MediaQuery.viewInsetsOf(context).bottom == 0)
-                        PlayerBar(controller: c, onExpand: showPlayer),
+                        RepaintBoundary(
+                          child: ListenableBuilder(
+                            listenable: _miniRevision,
+                            builder: (_, _) => PlayerBar(
+                              controller: c,
+                              onExpand: showPlayer,
+                              onSwipe: _onMiniSwipe,
+                            ),
+                          ),
+                        ),
                       if (!wide &&
-                          page != 1 &&
-                          MediaQuery.viewInsetsOf(context).bottom == 0)
+                          (page == 1 ||
+                              MediaQuery.viewInsetsOf(context).bottom == 0))
                         NavigationBar(
+                          animationDuration:
+                              MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : null,
                           height: 66,
                           elevation: 0,
                           selectedIndex: tabs.contains(page)

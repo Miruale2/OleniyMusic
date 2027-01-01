@@ -4,6 +4,33 @@ enum _LibraryView { tracks, albums, history, downloads }
 
 /// Library and favorites pages.
 mixin _LibraryPage on _ShellState {
+  Future<void> _confirmDeletePlaylist(Playlist playlist) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Удалить плейлист?'),
+        content: Text(
+          'Плейлист «${playlist.title}» будет удалён с устройства. Треки останутся в библиотеке.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Отмена'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await c.deletePlaylist(playlist);
+    if (mounted && selectedPlaylist?.id == playlist.id) {
+      setState(() => selectedPlaylist = null);
+    }
+  }
+
   Widget libraryPage(double inset) {
     final downloads = page == 2 && libraryView == _LibraryView.downloads;
     final history = page == 2 && libraryView == _LibraryView.history;
@@ -123,7 +150,7 @@ mixin _LibraryPage on _ShellState {
                         libraryView = _LibraryView.tracks;
                       }),
                       onDeleted: c.canEditPlaylist(p)
-                          ? () => c.deletePlaylist(p)
+                          ? () => _confirmDeletePlaylist(p)
                           : null,
                     ),
                   ActionChip(

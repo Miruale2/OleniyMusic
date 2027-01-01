@@ -1,22 +1,53 @@
 part of 'music_shell.dart';
 
 mixin _HomePage on _ShellState {
+  List<Track>? _source;
+  int _rankingRevision = -1;
+  final _first = <Track>[];
+  final _top = <Track>[];
+  final _liked = <Track>[];
+
+  // The controller replaces the visible list on library or account changes.
+  // Keep only the rows actually shown, preserving library order on ties.
+  void _updateShelves() {
+    final tracks = c.tracks;
+    if (identical(tracks, _source) && _rankingRevision == c.listeningRevision) {
+      return;
+    }
+    _source = tracks;
+    _rankingRevision = c.listeningRevision;
+    _first.clear();
+    _top.clear();
+    _liked.clear();
+    for (final t in tracks) {
+      if (t.liked && _liked.length < 10) _liked.add(t);
+      if (t.status != 'ready' ||
+          (t.localPath == null &&
+              (t.kind == 'discovery' || t.kind == 'hitmox'))) {
+        continue;
+      }
+      if (_first.length < 16) _first.add(t);
+      final score = c.listened[t.id] ?? 0;
+      if (score <= 0 ||
+          (_top.length == 10 && score <= c.listened[_top.last.id]!)) {
+        continue;
+      }
+      var index = _top.length;
+      while (index > 0 && score > c.listened[_top[index - 1].id]!) {
+        index--;
+      }
+      _top.insert(index, t);
+      if (_top.length > 10) _top.removeLast();
+    }
+  }
+
   Widget home(BuildContext context, double inset) {
+    _updateShelves();
     final recent = <String, Track>{
       for (final t in c.recent) t.id: t,
     }.values.take(16).toList();
-    final library = c.tracks
-        .where(
-          (t) =>
-              (t.kind != 'discovery' || t.localPath != null) &&
-              t.status == 'ready' &&
-              (t.kind != 'hitmox' || t.localPath != null),
-        )
-        .toList();
-    final top = library.where((t) => (c.listened[t.id] ?? 0) > 0).toList()
-      ..sort((a, b) => c.listened[b.id]!.compareTo(c.listened[a.id]!));
-    final shelf = recent.isEmpty ? library.take(16).toList() : recent;
-    final picks = top.isNotEmpty ? top : c.favorites;
+    final shelf = recent.isEmpty ? List<Track>.of(_first) : recent;
+    final picks = _top.isNotEmpty ? _top : _liked;
     final textScale = MediaQuery.textScalerOf(context);
     final tile = MediaQuery.sizeOf(context).width < 380 ? 114.0 : 132.0;
     Widget heading(String title, {VoidCallback? more}) => SliverToBoxAdapter(
@@ -143,8 +174,8 @@ mixin _HomePage on _ShellState {
           ),
         if (picks.isNotEmpty) ...[
           heading(
-            top.isEmpty ? 'Любимые треки' : 'Часто слушаете',
-            more: () => navigate(top.isEmpty ? 3 : 4),
+            _top.isEmpty ? 'Любимые треки' : 'Часто слушаете',
+            more: () => navigate(_top.isEmpty ? 3 : 4),
           ),
           trackSliver(picks.take(10).toList(), inset),
         ],
@@ -347,8 +378,23 @@ class _WaveHero extends StatelessWidget {
         alignment: Alignment.center,
         children: [
           Positioned.fill(
-            child: _WaveHalo(
-              c.current == null ? null : c.displayTrack(c.current!),
+            child: StreamBuilder<bool>(
+              stream: c.current == null
+                  ? null
+                  : c.playback.player.stream.playing,
+              initialData: c.current != null && c.playback.player.state.playing,
+              builder: (_, state) => _WaveHalo(
+                c.current == null ? null : c.displayTrack(c.current!),
+                playing: c.current != null && state.data == true,
+                reactive: c.reactiveHalo,
+                onError: () {
+                  if (!c.reactiveHalo) return;
+                  unawaited(c.setReactiveHalo(false));
+                  c.report(
+                    'Реакция на звук недоступна. Проверь разрешение на микрофон.',
+                  );
+                },
+              ),
             ),
           ),
           Padding(
@@ -450,25 +496,93 @@ class _WaveHero extends StatelessWidget {
 }
 
 class _WaveHalo extends StatefulWidget {
-  const _WaveHalo(this.track);
+  const _WaveHalo(
+    this.track, {
+    required this.playing,
+    required this.reactive,
+    required this.onError,
+  });
+  final bool playing, reactive;
+  final VoidCallback onError;
   final Track? track;
   @override
   State<_WaveHalo> createState() => _WaveHaloState();
 }
 
 class _WaveHaloState extends State<_WaveHalo>
-    with SingleTickerProviderStateMixin {
-  late final phase = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 14),
-  );
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  final motion = HaloMotion();
+  final contours = _Contours();
+  bool get animateShape => widget.playing || widget.track == null;
+  late final ticker = createTicker(_tick);
+  void _tick(Duration elapsed) {
+    motion.tick(elapsed.inMicroseconds, animateShape: animateShape);
+    if (!animateShape && !motion.transitioning) _syncMotion();
+  }
 
-  Color? accent;
+  StreamSubscription<dynamic>? levels;
+  bool foreground = true;
+  bool enabled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final state = WidgetsBinding.instance.lifecycleState;
+    foreground = state == null || state == AppLifecycleState.resumed;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    foreground = state == AppLifecycleState.resumed;
+    _syncMotion();
+  }
+
+  void _syncMotion() {
+    final animate =
+        enabled && foreground && (animateShape || motion.transitioning);
+    if (animate && !ticker.isActive) ticker.start();
+    if (!animate && ticker.isActive) {
+      ticker.stop();
+      motion.reset();
+    }
+    if (!animate ||
+        !widget.playing ||
+        !widget.reactive ||
+        !Platform.isAndroid) {
+      levels?.cancel();
+      levels = null;
+      motion.sample(0, 0);
+    } else {
+      levels ??= const EventChannel('wavesound/levels')
+          .receiveBroadcastStream()
+          .listen(
+            (event) {
+              final pair = event as List;
+              motion.sample(
+                (pair[0] as num).toDouble(),
+                (pair[1] as num).toDouble(),
+              );
+            },
+            onError: (Object _) {
+              if (mounted) widget.onError();
+            },
+          );
+    }
+  }
+
+  void _setAccent(Color? color) {
+    motion.transitionTo(color, animate: enabled && foreground);
+    _syncMotion();
+  }
+
   int generation = 0;
+  Timer? paletteTimer;
 
   @override
   void didUpdateWidget(_WaveHalo oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncMotion();
     if (oldWidget.track?.id != widget.track?.id ||
         oldWidget.track?.artwork != widget.track?.artwork) {
       _updateColor();
@@ -478,79 +592,78 @@ class _WaveHaloState extends State<_WaveHalo>
   void _updateColor() {
     final track = widget.track;
     final request = ++generation;
-    accent = track == null
-        ? null
-        : HSVColor.fromAHSV(
-            1,
-            (track.id.hashCode % 360).toDouble(),
-            .8,
-            1,
-          ).toColor();
+    paletteTimer?.cancel();
+    if (!TickerMode.valuesOf(context).enabled) return;
+    _setAccent(
+      track == null
+          ? null
+          : HSVColor.fromAHSV(
+              1,
+              (track.id.hashCode % 360).toDouble(),
+              .8,
+              1,
+            ).toColor(),
+    );
     final cache = ArtworkScope.maybeOf(context);
     if (track == null || cache == null) return;
-    unawaited(() async {
+    paletteTimer = Timer(const Duration(milliseconds: 350), () async {
       try {
         final path = await cache.resolve(track);
         if (!mounted || generation != request || path == null) return;
-        final scheme = await ColorScheme.fromImageProvider(
-          provider: FileImage(File(path)),
-          brightness: Brightness.dark,
-        );
-        if (!mounted || generation != request) return;
-        setState(
-          () => accent = HSVColor.fromColor(
-            scheme.primary,
-          ).withSaturation(.78).withValue(1).toColor(),
-        );
+        final color = await coverAccent(path);
+        if (!mounted || generation != request || color == null) return;
+        _setAccent(color);
       } catch (_) {
         // A missing cover keeps the track-specific fallback palette.
       }
-    }());
+    });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    enabled =
+        TickerMode.valuesOf(context).enabled &&
+        !MediaQuery.disableAnimationsOf(context);
     _updateColor();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      phase.stop();
-    } else if (!phase.isAnimating) {
-      phase.repeat();
-    }
+    _syncMotion();
   }
 
   @override
   void dispose() {
-    phase.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    paletteTimer?.cancel();
+    levels?.cancel();
+    ticker.dispose();
+    motion.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => RepaintBoundary(
-    child: TweenAnimationBuilder<Color?>(
-      tween: ColorTween(end: accent ?? const Color(0xFFFF505D)),
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 650),
-      builder: (_, color, _) => CustomPaint(
-        painter: _HaloPainter(phase, accent == null ? null : color),
-      ),
-    ),
+    child: CustomPaint(painter: _HaloPainter(motion, contours)),
   );
 }
 
 class _HaloPainter extends CustomPainter {
-  _HaloPainter(this.phase, this.accent) : super(repaint: phase);
-  final Color? accent;
-  late final palette = accent == null
-      ? spectrum
-      : [
-          for (final offset in [0, 26, 64, 15, -45, -90, -50, -18, 0])
-            HSVColor.fromColor(accent!)
-                .withHue((HSVColor.fromColor(accent!).hue + offset) % 360)
-                .toColor(),
-        ];
-  final Animation<double> phase;
+  final _Contours contours;
+  _HaloPainter(this.motion, this.contours) : super(repaint: motion);
+  Color? _lastAccent;
+  List<Color> _palette = spectrum;
+
+  List<Color> get palette {
+    final accent = motion.accent;
+    if (accent == _lastAccent) return _palette;
+    _lastAccent = accent;
+    if (accent == null) return _palette = spectrum;
+    final hsv = HSVColor.fromColor(accent);
+    return _palette = [
+      for (final offset in const [0, 26, 64, 15, -45, -90, -50, -18, 0])
+        hsv.withHue((hsv.hue + offset) % 360).toColor(),
+    ];
+  }
+
+  final HaloMotion motion;
   static const spectrum = [
     Color(0xFFFF505D),
     Color(0xFFFFAD39),
@@ -565,13 +678,20 @@ class _HaloPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final t = phase.value * 2 * math.pi;
+    final t = motion.phase * 2 * math.pi;
+    final pulse = 1 + .105 * motion.bass;
+    final tint = 68 * motion.treble - 24 * motion.bass;
     final center = size.center(Offset.zero);
-    final w = math.min(size.width * .395, size.height * .69);
-    final h = size.height * .35;
+    final w = math.min(size.width * .395, size.height * .69) * pulse;
+    final h = size.height * .35 * pulse;
     final bounds = Rect.fromCenter(center: center, width: w * 2, height: h * 2);
     final shader = SweepGradient(
-      colors: palette,
+      colors: tint.abs() < .5
+          ? palette
+          : palette.map((c) {
+              final hsv = HSVColor.fromColor(c);
+              return hsv.withHue((hsv.hue + tint) % 360).toColor();
+            }).toList(),
       transform: GradientRotation(t),
     ).createShader(bounds);
     canvas.save();
@@ -585,49 +705,21 @@ class _HaloPainter extends CustomPainter {
           stops: [0, .62, 1],
         ).createShader(bounds.inflate(h * .36)),
     );
-    // Two contours share the same angle samples but drift independently.
-    final inner = <Offset>[], outer = <Offset>[];
-    for (var i = 0; i < 144; i++) {
-      final a = 2 * math.pi * i / 144;
-      final ray = Offset(w * math.cos(a), h * math.sin(a));
-      inner.add(
-        center +
-            ray *
-                (.78 +
-                    .09 * math.sin(3 * a + 2 * t) +
-                    .05 * math.cos(5 * a - t)),
-      );
-      outer.add(
-        center +
-            ray *
-                (1.03 +
-                    .13 * math.cos(4 * a - 2 * t) +
-                    .10 * math.sin(3 * a + t)),
-      );
-    }
+    final paths = contours.paths(center, w, h, t);
     final paint = Paint()
       ..shader = shader
       ..style = PaintingStyle.stroke;
-    for (var i = 0; i <= 24; i++) {
-      final f = i / 24;
-      final path = Path();
-      for (var j = 0; j < inner.length; j++) {
-        final p = Offset.lerp(inner[j], outer[j], f)!;
-        if (j == 0) {
-          path.moveTo(p.dx, p.dy);
-        } else {
-          path.lineTo(p.dx, p.dy);
-        }
-      }
-      path.close();
-      if (i == 12) {
+    for (var i = 0; i <= 12; i++) {
+      final f = i / 12;
+      final path = paths[i];
+      if (i == 6) {
         canvas.drawPath(
           path,
           Paint()
             ..style = PaintingStyle.stroke
             ..strokeWidth = h * .32
             ..shader = shader
-            ..maskFilter = MaskFilter.blur(BlurStyle.normal, h * .13),
+            ..color = Colors.white.withValues(alpha: .24),
         );
       }
       paint.strokeWidth = 1.1 + 1.7 * math.sin(math.pi * f);
@@ -647,5 +739,53 @@ class _HaloPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_HaloPainter oldDelegate) =>
-      oldDelegate.phase != phase || oldDelegate.accent != accent;
+      oldDelegate.motion != motion || oldDelegate.contours != contours;
+}
+
+// While paused, palette transitions only change the shader.
+class _Contours {
+  Object? _key;
+  final _paths = <Path>[];
+  List<Path> paths(Offset center, double w, double h, double t) {
+    final key = (center, w, h, t);
+    if (_key == key) return _paths;
+    _key = key;
+    _paths.clear();
+    // Two contours share the same angle samples but drift independently.
+    final inner = <Offset>[], outer = <Offset>[];
+    for (var i = 0; i < 80; i++) {
+      final a = 2 * math.pi * i / 80;
+      final ray = Offset(w * math.cos(a), h * math.sin(a));
+      inner.add(
+        center +
+            ray *
+                (.78 +
+                    .09 * math.sin(3 * a + 2 * t) +
+                    .05 * math.cos(5 * a - t)),
+      );
+      outer.add(
+        center +
+            ray *
+                (1.03 +
+                    .13 * math.cos(4 * a - 2 * t) +
+                    .10 * math.sin(3 * a + t)),
+      );
+    }
+
+    for (var i = 0; i <= 12; i++) {
+      final f = i / 12;
+      final path = Path();
+      for (var j = 0; j < inner.length; j++) {
+        final x = inner[j].dx + (outer[j].dx - inner[j].dx) * f;
+        final y = inner[j].dy + (outer[j].dy - inner[j].dy) * f;
+        if (j == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+      }
+      _paths.add(path..close());
+    }
+    return _paths;
+  }
 }

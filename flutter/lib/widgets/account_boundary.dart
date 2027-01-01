@@ -18,11 +18,13 @@ class AccountBoundary extends StatefulWidget {
 class _AccountBoundaryState extends State<AccountBoundary>
     with WidgetsBindingObserver {
   late bool _signedIn;
+  late bool _locked;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _signedIn = widget.controller.signedIn;
+    _locked = widget.controller.session?.locked ?? false;
     widget.controller.addListener(_changed);
   }
 
@@ -32,7 +34,11 @@ class _AccountBoundaryState extends State<AccountBoundary>
   }
 
   void _changed() {
-    if (!mounted || widget.controller.signedIn == _signedIn) return;
+    final locked = widget.controller.session?.locked ?? false;
+    if (!mounted ||
+        (widget.controller.signedIn == _signedIn && locked == _locked))
+      return;
+    _locked = locked;
     setState(() => _signedIn = widget.controller.signedIn);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !widget.controller.signedIn) {
@@ -49,8 +55,59 @@ class _AccountBoundaryState extends State<AccountBoundary>
   }
 
   @override
-  Widget build(BuildContext context) =>
-      _signedIn ? widget.child : AccountWelcome(controller: widget.controller);
+  Widget build(BuildContext context) => _locked
+      ? Scaffold(
+          body: SafeArea(
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.lock_outline, size: 48),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Нужна подписка',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.all(20),
+                    child: Text(
+                      'Обратитесь к администратору WaveSound для активации доступа.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                  FilledButton(
+                    onPressed: () async {
+                      final c = widget.controller;
+                      final ok = await c.checkConnection();
+                      if (ok && c.signedIn) {
+                        await c.run(c.sync);
+                        return;
+                      }
+                      if (context.mounted)
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              ok
+                                  ? 'Подписка пока не активна'
+                                  : 'Проверьте подключение к серверу',
+                            ),
+                          ),
+                        );
+                    },
+                    child: const Text('Проверить подписку'),
+                  ),
+                  TextButton(
+                    onPressed: widget.controller.logout,
+                    child: const Text('Выйти'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        )
+      : _signedIn
+      ? widget.child
+      : AccountWelcome(controller: widget.controller);
 }
 
 class AccountWelcome extends StatelessWidget {

@@ -2,6 +2,15 @@ part of 'music_shell.dart';
 
 /// Settings page and account sign-in.
 mixin _SettingsPage on _ShellState {
+  Future<void> editAccount() async {
+    final session = c.session;
+    if (session == null) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _ProfileEditor(controller: c, account: session),
+    );
+  }
+
   Widget settings(double inset) => ListView(
     padding: EdgeInsets.all(inset),
     children: [
@@ -16,6 +25,10 @@ mixin _SettingsPage on _ShellState {
           ),
           trailing: const Icon(Icons.edit_outlined),
           onTap: () async {
+            if (c.session != null) {
+              await editAccount();
+              return;
+            }
             final name = await ask(
               'Имя профиля',
               initial: c.profileName,
@@ -53,25 +66,54 @@ mixin _SettingsPage on _ShellState {
         ),
       ),
       const SizedBox(height: 28),
+      SwitchListTile(
+        title: const Text('Анимации'),
+        subtitle: const Text(
+          'Движение при свайпе, переходы плеера и пульсация',
+        ),
+        value: c.animationsEnabled,
+        onChanged: c.setAnimationsEnabled,
+      ),
       Text('Оформление', style: Theme.of(context).textTheme.titleLarge),
       const SizedBox(height: 12),
       Wrap(
         spacing: 8,
         runSpacing: 8,
         children: [
-          for (final theme in const [
-            ['google', 'Google'],
-            ['cyberpunk', 'Киберпанк'],
-            ['forest', 'Лес'],
-            ['mono', 'Моно'],
-          ])
+          for (final design in AppDesign.values)
             ChoiceChip(
-              label: Text(theme[1]),
-              selected: c.design == theme[0],
-              onSelected: (_) => c.setDesign(theme[0]),
+              avatar: CircleAvatar(backgroundColor: AppTheme.swatch(design)),
+              label: Text(design.label),
+              selected: c.design == design.name,
+              onSelected: (_) => c.setDesign(design.name),
             ),
         ],
       ),
+      if (Platform.isAndroid)
+        SwitchListTile(
+          title: const Text('Пульсация под музыку'),
+          subtitle: const Text(
+            'Android требует доступ к микрофону для визуализатора. Анализируется общий звук устройства во время воспроизведения на главной. Звук не записывается и не отправляется.',
+          ),
+          value: c.reactiveHalo,
+          onChanged: (enabled) async {
+            if (enabled) {
+              try {
+                final granted = await const MethodChannel(
+                  'wavesound/halo',
+                ).invokeMethod<bool>('enable');
+                if (granted != true) {
+                  c.report('Нет разрешения или визуализатор недоступен');
+                  return;
+                }
+              } on PlatformException {
+                c.report('Визуализатор недоступен на устройстве');
+                return;
+              }
+            }
+            if (mounted) await c.setReactiveHalo(enabled);
+          },
+        ),
       const SizedBox(height: 28),
       Text('Библиотека', style: Theme.of(context).textTheme.titleLarge),
       const SizedBox(height: 12),
@@ -146,6 +188,27 @@ mixin _SettingsPage on _ShellState {
                     _ => 'Пользователь',
                   }}',
                 ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.manage_accounts_outlined),
+                title: const Text('Редактировать профиль'),
+                subtitle: const Text('Имя, email и пароль'),
+                onTap: c.busy ? null : editAccount,
+              ),
+              ListTile(
+                leading: const Icon(Icons.people_outline),
+                title: const Text('Друзья и приватность'),
+                subtitle: const Text(
+                  'Мой ник, история, плейлисты и публикации',
+                ),
+                onTap: () => Navigator.of(
+                  context,
+                ).push(MaterialPageRoute<void>(builder: (_) => SocialPage(c))),
+              ),
+              ListTile(
+                leading: const Icon(Icons.workspace_premium_outlined),
+                title: const Text('Подписка'),
+                subtitle: Text(_accessLabel(c.session!)),
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.auto_awesome_outlined),
@@ -285,4 +348,130 @@ mixin _SettingsPage on _ShellState {
       );
     }
   }
+}
+
+String _accessLabel(Session account) {
+  if (account.role == 'admin') return 'Доступ администратора';
+  final date = DateTime.fromMillisecondsSinceEpoch(
+    account.subscriptionUntil * 1000,
+  );
+  if (date.isAfter(DateTime.now()))
+    return 'До ${date.day}.${date.month}.${date.year}';
+  return account.subscriptionRequired
+      ? 'Нет активной подписки'
+      : 'Свободный доступ';
+}
+
+class _ProfileEditor extends StatefulWidget {
+  const _ProfileEditor({required this.controller, required this.account});
+  final MusicController controller;
+  final Session account;
+  @override
+  State<_ProfileEditor> createState() => _ProfileEditorState();
+}
+
+class _ProfileEditorState extends State<_ProfileEditor> {
+  late final name = TextEditingController(text: widget.account.displayName);
+  late final email = TextEditingController(text: widget.account.email);
+  final current = TextEditingController(),
+      password = TextEditingController(),
+      repeat = TextEditingController();
+  String? error;
+  bool saving = false;
+  @override
+  void dispose() {
+    for (final field in [name, email, current, password, repeat]) {
+      field.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> submit() async {
+    final sensitive =
+        email.text.trim() != widget.account.email || password.text.isNotEmpty;
+    if (name.text.trim().isEmpty || !email.text.contains('@')) {
+      setState(() => error = 'Проверьте имя и email');
+      return;
+    }
+    if (password.text != repeat.text) {
+      setState(() => error = 'Пароли не совпадают');
+      return;
+    }
+    if (sensitive && current.text.isEmpty) {
+      setState(() => error = 'Введите текущий пароль');
+      return;
+    }
+    if (widget.controller.session?.scope != widget.account.scope) return;
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      await widget.controller.editProfile({
+        'display_name': name.text.trim(),
+        'email': email.text.trim(),
+        if (sensitive) 'current_password': current.text,
+        if (password.text.isNotEmpty) 'new_password': password.text,
+      });
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted)
+        setState(() {
+          saving = false;
+          error = e.toString();
+        });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Профиль'),
+    scrollable: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: name,
+          decoration: const InputDecoration(labelText: 'Имя'),
+          maxLength: 60,
+        ),
+        TextField(
+          controller: email,
+          keyboardType: TextInputType.emailAddress,
+          decoration: const InputDecoration(labelText: 'Email'),
+        ),
+        const SizedBox(height: 16),
+        const Text(
+          'Для смены email или пароля нужен текущий пароль. На остальных устройствах потребуется войти заново.',
+        ),
+        for (final entry in [
+          (current, 'Текущий пароль'),
+          (password, 'Новый пароль (8–128 символов)'),
+          (repeat, 'Повторите новый пароль'),
+        ])
+          TextField(
+            controller: entry.$1,
+            obscureText: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            decoration: InputDecoration(labelText: entry.$2),
+          ),
+        if (error != null)
+          Text(
+            error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: saving ? null : () => Navigator.pop(context),
+        child: const Text('Отмена'),
+      ),
+      FilledButton(
+        onPressed: saving ? null : submit,
+        child: Text(saving ? 'Сохранение…' : 'Сохранить'),
+      ),
+    ],
+  );
 }

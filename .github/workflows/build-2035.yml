@@ -1,0 +1,55 @@
+name: WaveSound 2035 desktop builds
+on:
+  push:
+    branches: [build/wavesound-2035]
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: flutter
+    steps:
+      - uses: actions/checkout@v5
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - run: flutter pub get
+      - if: runner.os == 'Windows'
+        run: |
+          flutter build windows --release --no-pub --build-number=2035
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dir = 'build/windows/x64/runner/Release'
+          if (!(Test-Path "$dir/oleniy_music.exe")) { throw 'No Windows binary' }
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$crt) { throw 'Missing runtime' }
+          Copy-Item "$($crt.FullName)\*.dll" "$dir/"
+          Compress-Archive -Path "$dir/*" -DestinationPath WaveSound-1.5-2035-windows-x64.zip
+          (Get-FileHash WaveSound*.zip).Hash >> $env:GITHUB_STEP_SUMMARY
+      - if: runner.os == 'macOS'
+        run: |
+          flutter build macos --release --no-pub --build-number=2035
+          app=build/macos/Build/Products/Release/WaveSound.app
+          test -x "$app/Contents/MacOS/WaveSound"
+          ditto -c -k --keepParent "$app" WaveSound-1.5-2035-macos.zip
+          shasum -a 256 WaveSound*.zip >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WaveSound-2035-${{ runner.os }}
+          path: flutter/WaveSound-1.5-2035-*.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7

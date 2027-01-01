@@ -9,6 +9,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:path/path.dart' as p;
 
 import '../models.dart';
+import 'json_bytes.dart';
 
 /// File-backed storage for native Flutter platforms (not Flutter Web).
 ///
@@ -43,7 +44,8 @@ class LibraryStore {
         file.path,
       );
     }
-    final value = jsonDecode(await file.readAsString());
+    final bytes = await file.readAsBytes();
+    final value = await decodeJsonBytes(bytes);
     if (value is! Map<String, dynamic>) {
       throw const FormatException('Library metadata must be a JSON object');
     }
@@ -58,13 +60,20 @@ class LibraryStore {
   /// Directory fsync is not available through dart:io; power-loss durability
   /// and replacement on remote/unusual filesystems are not guaranteed here.
   Future<void> write(Map<String, dynamic> value) {
-    // Snapshot synchronously, before waiting for a previous write.
-    final encoded = jsonEncode(value);
+    // Controller snapshots own their lists and immutable model objects.
+    // Keep synchronous snapshot semantics for arbitrary caller-owned maps.
+    final tracks = value['tracks'];
+    final large = tracks is List<Track> && tracks.length >= 128;
+    final encoded = large ? null : jsonEncode(value);
+    final background = large ? _encodeLibrary(value) : null;
+    // Observe errors while queued. The serial operation forwards them.
+    background?.ignore();
     return _serial(() async {
+      final bytes = encoded == null ? await background! : utf8.encode(encoded);
       final staging = await _createStaging();
       try {
         final temporary = File(p.join(staging.path, 'library.json'));
-        await temporary.writeAsString(encoded, flush: true);
+        await temporary.writeAsBytes(bytes, flush: true);
         final type = await FileSystemEntity.type(
           _libraryFile.path,
           followLinks: false,
@@ -627,3 +636,7 @@ class _LimitedZipOutput extends OutputFileStream {
     super.writeZeros(count);
   }
 }
+
+// Keep the isolate closure free of file handles and pending store operations.
+Future<List<int>> _encodeLibrary(Map<String, dynamic> snapshot) =>
+    Isolate.run(() => JsonUtf8Encoder().convert(snapshot));

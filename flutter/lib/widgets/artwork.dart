@@ -23,11 +23,13 @@ class Artwork extends StatefulWidget {
     required this.track,
     this.size = 48,
     this.highQuality = false,
+    this.preloadedPath,
     super.key,
   });
   final Track track;
   final double size;
   final bool highQuality;
+  final String? preloadedPath;
 
   @override
   State<Artwork> createState() => _ArtworkState();
@@ -36,6 +38,7 @@ class Artwork extends StatefulWidget {
 class _ArtworkState extends State<Artwork> {
   ArtworkCache? _cache;
   Future<String?>? _loading;
+  String? _initial;
   Future<String?>? _preview;
   String get _identity =>
       '${widget.track.id}|${widget.track.yandexId}|${widget.track.artwork}|${widget.track.artist}|${widget.track.title}|${widget.highQuality}';
@@ -63,6 +66,7 @@ class _ArtworkState extends State<Artwork> {
   void _load({bool refresh = false}) {
     _lastIdentity = _identity;
     _wasOffline = _cache?.networkAvailable == false;
+    _initial = refresh ? null : widget.preloadedPath;
     _preview = widget.highQuality
         ? _cache?.resolve(widget.track, refresh: refresh)
         : null;
@@ -95,6 +99,7 @@ class _ArtworkState extends State<Artwork> {
           dimension: widget.size,
           child: FutureBuilder<String?>(
             key: ValueKey(_identity),
+            initialData: _initial,
             future: _loading,
             builder: (context, snapshot) {
               if (snapshot.data != null) {

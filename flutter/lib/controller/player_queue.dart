@@ -1,13 +1,27 @@
 part of '../controller.dart';
 
+// Keep Unicode normalization of large libraries off the frame thread.
+List<Track> _matchingTracks((List<Track>, Track) input) {
+  final (library, target) = input;
+  return library
+      .where(
+        (t) =>
+            (t.localPath != null ||
+                (t.status == 'ready' &&
+                    (t.kind == 'demo' || t.kind == 'server'))) &&
+            (t.id == target.id || MusicMetadata.sameRecording(t, target)),
+      )
+      .toList();
+}
+
 /// Source resolution, the play queue and next-track preparation.
 mixin _PlayerQueue on _ControllerCore, _Library {
   Future<Track?> _findLibraryMatch(Track track) async {
-    for (final candidate in tracks.where(
-      (t) =>
-          (t.kind != 'discovery' || t.localPath != null) &&
-          (t.id == track.id || MusicMetadata.sameRecording(t, track)),
-    )) {
+    final input = (tracks, track);
+    final matches = input.$1.length > 32
+        ? await compute(_matchingTracks, input)
+        : _matchingTracks(input);
+    for (final candidate in matches) {
       if (candidate.id == track.id &&
           candidate.kind == 'discovery' &&
           candidate.localPath == null) {
@@ -89,7 +103,7 @@ mixin _PlayerQueue on _ControllerCore, _Library {
       source = file.path;
     } else if (latest.kind == 'hitmox') {
       throw StateError('Запись из архива не сохранена на устройстве');
-    } else if (latest.kind == 'server') {
+    } else if (latest.kind == 'server' || latest.kind == 'shared') {
       if (session?.scope != latest.scope) {
         throw StateError('Войдите в аккаунт этого трека');
       }
@@ -142,11 +156,19 @@ mixin _PlayerQueue on _ControllerCore, _Library {
     }
     if (!keepWave && (waveActive || waveLoading)) stopWave();
     playbackError = null;
-    final queueSnapshot = List<Track>.from(
-      offlineOnly
-          ? items.where((item) => item.localPath != null && item.kind != 'demo')
-          : items,
-    );
+    // Advancing within the live queue needs no copy or clear/addAll cycle.
+    // External lists and offline filtering still need a private snapshot.
+    final reuseQueue =
+        (keepWave && waveActive) || (identical(items, queue) && !offlineOnly);
+    final queueSnapshot = reuseQueue
+        ? null
+        : List<Track>.from(
+            offlineOnly
+                ? items.where(
+                    (item) => item.localPath != null && item.kind != 'demo',
+                  )
+                : items,
+          );
     final revision = ++_playRevision;
     _searchRevision = fromSearch ? revision : null;
     _openingRevision = revision;
@@ -156,7 +178,7 @@ mixin _PlayerQueue on _ControllerCore, _Library {
         throw StateError('Войдите в аккаунт владельца трека');
       }
       current = selected;
-      if (!keepWave || !waveActive) {
+      if (queueSnapshot != null) {
         queue
           ..clear()
           ..addAll(queueSnapshot);
@@ -192,7 +214,7 @@ mixin _PlayerQueue on _ControllerCore, _Library {
       if (revision != _playRevision || _closed || _accountChanging) {
         return false;
       }
-      if (!keepWave || !waveActive) {
+      if (queueSnapshot != null) {
         queue
           ..clear()
           ..addAll(queueSnapshot);
@@ -204,8 +226,8 @@ mixin _PlayerQueue on _ControllerCore, _Library {
         queue.add(latest);
       }
       current = latest;
-      // UI must not wait for network/player initialization or JSON persistence.
-      notifyListeners();
+      // Selection was already published before resolution.
+      if (!identical(selected, latest) || queueIndex < 0) notifyListeners();
       await playback.open(
         offlineOnly ? latest.copyWith(artwork: '') : latest,
         source,
@@ -224,7 +246,7 @@ mixin _PlayerQueue on _ControllerCore, _Library {
         ..add(latest.id);
       if (history.length > 200) history.removeAt(0);
       if (!_tracksById.containsKey(latest.id)) _upsert(latest);
-      unawaited(save().catchError((Object e) => report(e)));
+      _savePlaybackSoon();
       unawaited(trimRecentCache());
       unawaited(cacheRecentlyPlayed(latest));
       notifyListeners();
@@ -264,7 +286,7 @@ mixin _PlayerQueue on _ControllerCore, _Library {
     try {
       // Discovery candidates can resolve to a different source ID. Reuse the
       // original queue key so play() consumes the already-resolved lookahead.
-      await play(queue[index], List.of(queue), keepWave: waveActive);
+      await play(queue[index], queue, keepWave: waveActive);
     } finally {
       _transitioningPrepared = false;
     }
@@ -416,15 +438,21 @@ mixin _PlayerQueue on _ControllerCore, _Library {
     unawaited(_requestAdvance(manual: false));
   }
 
-  Future<void> next() => _requestAdvance(manual: true);
+  Future<void> next({bool fromSwipe = false}) =>
+      _requestAdvance(manual: true, fromSwipe: fromSwipe);
 
   /// Native completion never contributes to artist dislikes.
   @override
   Future<void> completed() => _requestAdvance(manual: false);
 
-  Future<void> _requestAdvance({required bool manual}) {
+  Future<void> _requestAdvance({required bool manual, bool fromSwipe = false}) {
     final existing = _advanceOperation;
+    // A completed swipe on a newly selected track is a distinct command.
+    // Keep deduplicating transport callbacks and pending wave refills.
     if (existing != null &&
+        !(fromSwipe &&
+            _openingRevision == _playRevision &&
+            queue.indexWhere((t) => t.id == current?.id) < queue.length - 1) &&
         _advanceRevision == _playRevision &&
         _advanceWaveRevision == _waveRevision) {
       return existing;
@@ -438,7 +466,7 @@ mixin _PlayerQueue on _ControllerCore, _Library {
       if (_eventPlayRevision != _playRevision || _eventPlaySeconds < 15) {
         final id = current!.id;
         _quickSkips[id] = min(3, (_quickSkips[id] ?? 0) + 1);
-        unawaited(save().catchError((Object error) => report(error)));
+        _savePlaybackSoon();
       }
       final rejected = waveFeedback.recordSkip(current!);
       if (rejected != null) {
@@ -509,12 +537,8 @@ mixin _PlayerQueue on _ControllerCore, _Library {
         }
         final before = _playRevision;
         final success = _searchRevision == _playRevision
-            ? await playSearchResult(candidate, List.of(queue))
-            : await play(
-                candidate,
-                List<Track>.from(queue),
-                keepWave: waveActive,
-              );
+            ? await playSearchResult(candidate, queue)
+            : await play(candidate, queue, keepWave: waveActive);
         if (_closed ||
             _accountChanging ||
             _waveRevision != waveRevision ||
@@ -574,10 +598,10 @@ mixin _PlayerQueue on _ControllerCore, _Library {
     final index = queue.indexWhere((t) => t.id == current!.id);
     final previous = queue[(index - 1 + queue.length) % queue.length];
     if (_searchRevision == _playRevision) {
-      await playSearchResult(previous, List.of(queue));
+      await playSearchResult(previous, queue);
       return;
     }
-    await play(previous, List<Track>.from(queue), keepWave: waveActive);
+    await play(previous, queue, keepWave: waveActive);
   }
 
   void toggleShuffle() {

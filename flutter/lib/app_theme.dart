@@ -10,7 +10,12 @@ enum AppDesign {
   google('Google', 'GOOGLE'),
   cyberpunk('Киберпанк', 'CYBERPUNK'),
   forest('Лес', 'FOREST'),
-  mono('Моно', 'MONO');
+  mono('Моно', 'MONO'),
+  eclipse('Затмение · OLED', 'ECLIPSE'),
+  coral('Коралловый риф', 'CORAL'),
+  lagoon('Лагуна', 'LAGOON'),
+  iris('Ирис', 'IRIS'),
+  amber('Янтарь', 'AMBER');
 
   const AppDesign(this.label, this.storageId);
 
@@ -39,7 +44,12 @@ abstract final class AppTheme {
     Brightness brightness = Brightness.light,
   }) {
     final effectiveBrightness = switch (design) {
-      AppDesign.cyberpunk => Brightness.dark,
+      AppDesign.cyberpunk ||
+      AppDesign.eclipse ||
+      AppDesign.coral ||
+      AppDesign.lagoon ||
+      AppDesign.iris ||
+      AppDesign.amber => Brightness.dark,
       AppDesign.forest => Brightness.light,
       _ => brightness,
     };
@@ -136,10 +146,31 @@ abstract final class AppTheme {
     AppDesign.forest => RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(24),
     ),
+    AppDesign.eclipse => RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(10),
+    ),
+    AppDesign.coral => RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(22),
+    ),
+    AppDesign.lagoon => RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(28),
+    ),
+    AppDesign.iris => ContinuousRectangleBorder(
+      borderRadius: BorderRadius.circular(38),
+    ),
+    AppDesign.amber => RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+    ),
     AppDesign.google => RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(20),
     ),
   };
+
+  static final _swatches = {
+    for (final design in AppDesign.values)
+      design: _colors(design, design != AppDesign.forest).primary,
+  };
+  static Color swatch(AppDesign design) => _swatches[design]!;
 
   static ColorScheme _colors(AppDesign design, bool dark) {
     final (
@@ -150,6 +181,46 @@ abstract final class AppTheme {
       container,
       foreground,
     ) = switch (design) {
+      AppDesign.eclipse => (
+        const Color(0xFFD0D6FF),
+        const Color(0xFFD0D6FF),
+        const Color(0xFF91A2E0),
+        const Color(0xFF000000),
+        const Color(0xFF111114),
+        const Color(0xFFF8F5FF),
+      ),
+      AppDesign.coral => (
+        const Color(0xFFFF967E),
+        const Color(0xFFFF967E),
+        const Color(0xFFFFD5A5),
+        const Color(0xFF1B1016),
+        const Color(0xFF35202A),
+        const Color(0xFFF8F5FF),
+      ),
+      AppDesign.lagoon => (
+        const Color(0xFF50E1CE),
+        const Color(0xFF50E1CE),
+        const Color(0xFF6DBFFF),
+        const Color(0xFF06191F),
+        const Color(0xFF10313A),
+        const Color(0xFFF8F5FF),
+      ),
+      AppDesign.iris => (
+        const Color(0xFFCEAAFF),
+        const Color(0xFFCEAAFF),
+        const Color(0xFFFF95C9),
+        const Color(0xFF150F22),
+        const Color(0xFF30203F),
+        const Color(0xFFF8F5FF),
+      ),
+      AppDesign.amber => (
+        const Color(0xFFFFCA63),
+        const Color(0xFFFFCA63),
+        const Color(0xFFF39D74),
+        const Color(0xFF1B150B),
+        const Color(0xFF372814),
+        const Color(0xFFF8F5FF),
+      ),
       AppDesign.google when dark => (
         const Color(0xFF4D5E99),
         const Color(0xFFBAC7FF),

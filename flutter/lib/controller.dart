@@ -24,6 +24,7 @@ import 'services/encrypted_audio.dart';
 import 'services/torrents.dart';
 import 'services/library_store.dart';
 import 'services/session_vault.dart';
+import 'services/social.dart';
 import 'services/playback.dart';
 import 'services/provider_resolver.dart';
 import 'services/public_catalog.dart';
@@ -69,7 +70,7 @@ abstract class _ControllerCore extends ChangeNotifier {
   final ApiClient api;
   final bool requireAccount;
   AccountConnection connection = AccountConnection.signedOut;
-  bool get signedIn => !requireAccount || session != null;
+  bool get signedIn => !requireAccount || (session != null && !session!.locked);
   bool get offlineOnly =>
       requireAccount && connection != AccountConnection.online;
   bool get online =>
@@ -136,8 +137,26 @@ abstract class _ControllerCore extends ChangeNotifier {
   List<Track>? _visibleTracks;
   String? _visibleScope;
   Timer? _metadataSaveTimer;
+  Timer? _playbackSaveTimer;
+
+  // Coalesce skip and history updates outside the gesture animation.
+  void _savePlaybackSoon() {
+    _playbackSaveTimer?.cancel();
+    _playbackSaveTimer = Timer(const Duration(milliseconds: 400), () {
+      if (!_closed) unawaited(save().catchError((Object e) => report(e)));
+    });
+  }
+
+  @override
+  void dispose() {
+    _playbackSaveTimer?.cancel();
+    super.dispose();
+  }
+
   final List<Playlist> _playlists = [];
   final Map<String, int> listened = {};
+  int _listeningRevision = 0;
+  int get listeningRevision => _listeningRevision;
   final List<String> history = [];
   int recentCacheLimit = 50;
   final List<Track> queue = [];
@@ -153,6 +172,8 @@ abstract class _ControllerCore extends ChangeNotifier {
   Track? current;
   String? playbackError;
   Session? get session => api.session;
+  bool reactiveHalo = false;
+  bool animationsEnabled = true;
   String design = 'google';
   String profileName = 'Меломан';
   String? error;
@@ -247,6 +268,17 @@ class MusicController extends _ControllerCore
     listened.removeWhere((id, _) => ids.contains(id));
   }
 
+  final sharing = SocialSharing();
+
+  Map<String, dynamic> socialData(Map<String, dynamic> settings) =>
+      socialSnapshot(
+        settings,
+        session!.scope,
+        listeningHistory,
+        playlists,
+        playlistTracks,
+      );
+
   Future<void> load() async {
     final saved = await store.read();
     localMetadata = LocalMetadata(store.directory);
@@ -281,6 +313,9 @@ class MusicController extends _ControllerCore
           (t) => Playlist.fromJson(Map<String, dynamic>.from(t)),
         ),
       );
+      sharing.restore(saved['sharing']);
+      reactiveHalo = saved['reactiveHalo'] == true;
+      animationsEnabled = saved['animationsEnabled'] != false;
       design = saved['design'] as String? ?? 'google';
       profileName = saved['profileName'] as String? ?? 'Меломан';
       history.addAll((saved['history'] as List? ?? []).cast<String>());
@@ -330,12 +365,27 @@ class MusicController extends _ControllerCore
     }
     _playerErrors = playback.player.stream.error.listen(_playbackFailed);
     playback.onError = _playbackFailed;
+    var locked = false;
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (session?.locked == true) {
+        if (!locked || current != null) {
+          locked = true;
+          _playRevision++;
+          stopWave();
+          queue.clear();
+          current = null;
+          unawaited(_stopSession().catchError((Object _) {}));
+          notifyListeners();
+        }
+        return;
+      }
+      locked = false;
       if (_preparationEnabled && current != null)
         unawaited(_prepareFollowing());
       if (playback.player.state.playing &&
           !playback.player.state.buffering &&
           current != null) {
+        _listeningRevision++;
         listened.update(current!.id, (value) => value + 1, ifAbsent: () => 1);
         if (_eventPlayRevision != _playRevision) {
           _eventPlayRevision = _playRevision;
@@ -392,11 +442,16 @@ class MusicController extends _ControllerCore
 
   @override
   Future<void> save() {
+    _playbackSaveTimer?.cancel();
+    if (!_closed && online) sharing.schedule(api, socialData);
     final snapshot = <String, dynamic>{
+      if (sharing.policy != null) 'sharing': sharing.policy,
       'version': 1,
-      'tracks': _tracks.map((t) => t.toJson()).toList(),
-      'playlists': _playlists.map((t) => t.toJson()).toList(),
+      'tracks': List<Track>.of(_tracks),
+      'playlists': List<Playlist>.of(_playlists),
       'design': design,
+      'reactiveHalo': reactiveHalo,
+      'animationsEnabled': animationsEnabled,
       'profileName': profileName,
       'history': List<String>.from(history),
       'recentCacheLimit': recentCacheLimit,
@@ -455,6 +510,18 @@ class MusicController extends _ControllerCore
     }
   }
 
+  Future<void> setReactiveHalo(bool enabled) async {
+    reactiveHalo = enabled;
+    notifyListeners();
+    await save();
+  }
+
+  Future<void> setAnimationsEnabled(bool enabled) async {
+    animationsEnabled = enabled;
+    notifyListeners();
+    await save();
+  }
+
   Future<void> setDesign(String value) async {
     design = value;
     notifyListeners();
@@ -481,6 +548,8 @@ class MusicController extends _ControllerCore
     _waveRevision++;
     _waveRetry?.cancel();
     _metadataSaveTimer?.cancel();
+    _playbackSaveTimer?.cancel();
+    sharing.dispose();
     torrents.dispose();
     _timer?.cancel();
     _poll?.cancel();

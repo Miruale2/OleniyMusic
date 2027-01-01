@@ -98,6 +98,14 @@ mixin _Account on _ControllerCore, _Library {
     return operation;
   }
 
+  Future<void> editProfile(Map<String, String> changes) async {
+    final revision = _sessionRevision;
+    final updated = await api.editProfile(changes);
+    if (_closed || revision != _sessionRevision) return;
+    await _vault.write(updated);
+    notifyListeners();
+  }
+
   Future<void> setRecommendationsConsent(bool enabled) => run(() async {
     await api.setRecommendationsConsent(enabled);
     final currentSession = session;
@@ -143,6 +151,7 @@ mixin _Account on _ControllerCore, _Library {
       connection = AccountConnection.online;
       _visibleTracks = null;
       jobs = [];
+      if (newSession.locked) return;
       await sync();
       await refreshJobs();
     } finally {
@@ -213,6 +222,7 @@ mixin _Account on _ControllerCore, _Library {
     final revision = _sessionRevision;
     if (!await checkConnection()) return;
     if (revision != _sessionRevision) return;
+    if (session?.locked ?? true) return;
     final remote = await api.tracks();
     final lists = await api.playlists();
     if (revision != _sessionRevision) return;
@@ -256,8 +266,13 @@ mixin _Account on _ControllerCore, _Library {
       _playlists.removeWhere((p) => p.id == list.id && p.scope == list.scope);
       _playlists.add(list.copyWith(trackIds: items.map((t) => t.id).toList()));
     }
+    // Account scope also includes playlists created locally on this device.
+    final remoteListIds = lists.map((list) => list.id).toSet();
     _playlists.removeWhere(
-      (p) => p.scope == session!.scope && !lists.any((l) => l.id == p.id),
+      (p) =>
+          p.scope == session!.scope &&
+          p.id.startsWith('server:') &&
+          !remoteListIds.contains(p.id),
     );
     await save();
     notifyListeners();
@@ -273,7 +288,7 @@ mixin _Account on _ControllerCore, _Library {
   });
 
   Future<void> refreshJobs() async {
-    if (session == null || !online) return;
+    if (session == null || !online || session!.locked) return;
     final revision = _sessionRevision;
     try {
       final updated = await api.importJobs();

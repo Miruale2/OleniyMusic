@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../models.dart';
+import 'json_bytes.dart';
 
 class ApiException implements Exception {
   final String message;
@@ -108,6 +109,9 @@ class ApiClient {
           DateTime.now().millisecondsSinceEpoch +
           ((result['expires_in'] as num?)?.toInt() ?? 604800) * 1000,
       role: user['role'] as String? ?? 'user',
+      subscriptionRequired: user['subscription_required'] == true,
+      subscriptionUntil:
+          (user['settings'] as Map?)?['subscription_until'] as int? ?? 0,
       recommendationsConsent:
           (user['settings'] as Map?)?['recommendations_consent'] == true,
     );
@@ -123,6 +127,21 @@ class ApiClient {
   Future<Session> refreshSession() async {
     final current = _requireSession();
     final user = await _authenticated('/api/auth/me', current);
+    return _applyProfile(current, user);
+  }
+
+  Future<Session> editProfile(Map<String, String> changes) async {
+    final current = _requireSession();
+    final user = await _authenticated(
+      '/api/auth/profile',
+      current,
+      method: 'PATCH',
+      body: changes,
+    );
+    return _applyProfile(current, user);
+  }
+
+  Session _applyProfile(Session current, Map<String, dynamic> user) {
     if (_string(user, 'id') != current.userId) {
       throw const ApiException('Сервер вернул другой аккаунт');
     }
@@ -136,6 +155,9 @@ class ApiClient {
       refreshToken: session!.refreshToken,
       expiresAt: session!.expiresAt,
       role: user['role'] as String? ?? 'user',
+      subscriptionRequired: user['subscription_required'] == true,
+      subscriptionUntil:
+          (user['settings'] as Map?)?['subscription_until'] as int? ?? 0,
       recommendationsConsent:
           (user['settings'] as Map?)?['recommendations_consent'] == true,
     );
@@ -161,6 +183,9 @@ class ApiClient {
       refreshToken: session!.refreshToken,
       expiresAt: session!.expiresAt,
       role: user['role'] as String? ?? 'user',
+      subscriptionRequired: user['subscription_required'] == true,
+      subscriptionUntil:
+          (user['settings'] as Map?)?['subscription_until'] as int? ?? 0,
       recommendationsConsent:
           (user['settings'] as Map?)?['recommendations_consent'] == true,
     );
@@ -222,6 +247,7 @@ class ApiClient {
         body: {
           'event_id': '${DateTime.now().microsecondsSinceEpoch}-$kind',
           'track_id': track.id,
+          'title': track.title,
           'artist': track.artist,
           'kind': kind,
           'seconds': seconds,
@@ -323,6 +349,32 @@ class ApiClient {
     Map<String, dynamic>? body,
   }) => _authenticated(path, _requireSession(), method: method, body: body);
 
+  Future<void> uploadSong(String path, String title, String artist) async {
+    final current = _requireSession();
+    await _authenticated('/api/auth/me', current);
+    final file = await http.MultipartFile.fromPath('file', path);
+    _checkSession(current);
+    final req =
+        http.MultipartRequest(
+            'POST',
+            Uri.parse('${normalizeBase(current.base)}/api/upload/tracks'),
+          )
+          ..followRedirects = false
+          ..headers.addAll(mediaHeaders)
+          ..fields.addAll({'title': title, 'artist': artist})
+          ..files.add(file);
+    final res = await _client.send(req).timeout(const Duration(minutes: 10));
+    await res.stream.drain<void>();
+    _checkSession(current);
+    if (res.statusCode != 202) {
+      throw ApiException(switch (res.statusCode) {
+        413 => 'Файл слишком большой',
+        415 => 'Неподдерживаемый формат аудио',
+        _ => 'Загрузка не удалась (${res.statusCode})',
+      }, statusCode: res.statusCode);
+    }
+  }
+
   Uri streamUri(String remoteId) {
     final current = _requireSession();
     return _streamUri(_remoteId(remoteId, current), current);
@@ -394,6 +446,9 @@ class ApiClient {
               DateTime.now().millisecondsSinceEpoch +
               ((result['expires_in'] as num?)?.toInt() ?? 86400) * 1000,
           role: user['role'] as String? ?? 'user',
+          subscriptionRequired: user['subscription_required'] == true,
+          subscriptionUntil:
+              (user['settings'] as Map?)?['subscription_until'] as int? ?? 0,
           recommendationsConsent:
               (user['settings'] as Map?)?['recommendations_consent'] == true,
         );
@@ -608,7 +663,7 @@ class ApiClient {
     try {
       decoded = response.bodyBytes.isEmpty
           ? <String, dynamic>{}
-          : jsonDecode(utf8.decode(response.bodyBytes));
+          : await decodeJsonBytes(response.bodyBytes);
     } on FormatException {
       throw ApiException(
         'Сервер вернул HTTP $status вместо JSON',

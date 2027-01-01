@@ -104,9 +104,22 @@ class OleniyApp extends StatelessWidget {
       cache: controller.artworkCache,
       child: MaterialApp(
         title: 'WaveSound',
+        builder: (context, child) {
+          final media = MediaQuery.of(context);
+          return MediaQuery(
+            data: media.copyWith(
+              disableAnimations:
+                  media.disableAnimations || !controller.animationsEnabled,
+            ),
+            child: child!,
+          );
+        },
         debugShowCheckedModeBanner: false,
         theme: buildTheme(controller.design, Brightness.light),
         darkTheme: buildTheme(controller.design, Brightness.dark),
+        themeAnimationDuration: controller.animationsEnabled
+            ? const Duration(milliseconds: 200)
+            : Duration.zero,
         themeMode: controller.design == 'cyberpunk'
             ? ThemeMode.dark
             : controller.design == 'forest'
@@ -137,17 +150,19 @@ class _ThemeListener extends StatefulWidget {
 }
 
 class _ThemeListenerState extends State<_ThemeListener> {
-  late String _design;
+  late (String, bool) _appearance;
+  (String, bool) get _current =>
+      (widget.controller.design, widget.controller.animationsEnabled);
   @override
   void initState() {
     super.initState();
-    _design = widget.controller.design;
+    _appearance = _current;
     widget.controller.addListener(_changed);
   }
 
   void _changed() {
-    if (mounted && widget.controller.design != _design) {
-      setState(() => _design = widget.controller.design);
+    if (mounted && _current != _appearance) {
+      setState(() => _appearance = _current);
     }
   }
 

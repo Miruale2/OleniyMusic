@@ -67,6 +67,7 @@ class MobilePlayer extends StatelessWidget {
             final width = math.min(constraints.maxWidth, 560.0);
             final cover = math.min(width - 48, 360.0).clamp(48.0, 360.0);
             return TrackSwipe(
+              moveChild: false,
               controller: controller,
               child: Align(
                 alignment: Alignment.topCenter,
@@ -81,10 +82,12 @@ class MobilePlayer extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Center(
-                          child: Artwork(
-                            track: track,
-                            size: cover,
-                            highQuality: true,
+                          child: SwipeMotion(
+                            child: Artwork(
+                              track: track,
+                              size: cover,
+                              highQuality: true,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 24),
@@ -308,7 +311,8 @@ class MobilePlayer extends StatelessWidget {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Slider(
+                SeekSlider(
+                  key: ValueKey(controller.current?.id),
                   semanticFormatterCallback: (value) =>
                       _time(Duration(milliseconds: value.round())),
                   label: _time(Duration(milliseconds: value.round())),

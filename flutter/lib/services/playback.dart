@@ -39,7 +39,7 @@ class Playback extends BaseAudioHandler with SeekHandler {
       player.stream.playing.listen((_) => _publish(), onError: _report),
     );
     _subscriptions.add(
-      player.stream.position.listen((_) => _publish(), onError: _report),
+      player.stream.position.listen(_positionChanged, onError: _report),
     );
     _subscriptions.add(
       player.stream.buffering.listen((_) => _publish(), onError: _report),
@@ -291,6 +291,19 @@ class Playback extends BaseAudioHandler with SeekHandler {
     mediaItem.add(_item(track, player.state.duration));
   }
 
+  // audio_service extrapolates position between state changes. The in-app
+  // timeline still consumes every tick directly from the player.
+  void _positionChanged(Duration position) {
+    if (_closed || _track == null) return;
+    final published = playbackState.value;
+    if (published.playing != player.state.playing ||
+        published.speed != player.state.rate ||
+        (published.position - position).abs() >=
+            const Duration(milliseconds: 500)) {
+      _publish();
+    }
+  }
+
   void _publish() {
     if (_closed || _track == null) return;
     playbackState.add(
@@ -412,7 +425,9 @@ class Playback extends BaseAudioHandler with SeekHandler {
   Future<void> seek(Duration position) {
     return _consume(
       () => _serialize(() async {
-        if (!_closed) await player.seek(position);
+        if (_closed) return;
+        await player.seek(position);
+        _publish();
       }),
     );
   }

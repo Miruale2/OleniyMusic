@@ -2,6 +2,8 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
+import 'dart:async';
+import 'dart:io';
 import '../controller.dart';
 import '../models.dart';
 import 'artwork.dart';
@@ -16,11 +18,13 @@ class PlayerBar extends StatelessWidget {
   const PlayerBar({
     required this.controller,
     this.onExpand,
+    this.onSwipe,
     this.expanded = false,
     super.key,
   });
   final MusicController controller;
   final VoidCallback? onExpand;
+  final ValueChanged<bool>? onSwipe;
   final bool expanded;
   @override
   Widget build(BuildContext context) {
@@ -74,7 +78,8 @@ class PlayerBar extends StatelessWidget {
                   style: Theme.of(context).textTheme.labelSmall,
                 ),
               Expanded(
-                child: Slider(
+                child: SeekSlider(
+                  key: ValueKey(controller.current?.id),
                   value: max > 0
                       ? position.data!.inMilliseconds.toDouble().clamp(0, max)
                       : 0,
@@ -122,12 +127,13 @@ class PlayerBar extends StatelessWidget {
             Expanded(
               flex: 3,
               child: TrackSwipe(
+                onMotion: onSwipe,
                 controller: controller,
                 child: InkWell(
                   onTap: onExpand,
                   child: Row(
                     children: [
-                      Artwork(track: track, size: 42),
+                      _MiniCover(controller, track),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
@@ -168,6 +174,80 @@ class PlayerBar extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+// Decode only one upcoming thumbnail and reuse the exact Image.file key.
+// Hold off during fast skipping so obsolete covers do not fill the work queue.
+class _MiniCover extends StatefulWidget {
+  const _MiniCover(this.controller, this.track);
+  final MusicController controller;
+  final Track track;
+  @override
+  State<_MiniCover> createState() => _MiniCoverState();
+}
+
+class _MiniCoverState extends State<_MiniCover> {
+  Timer? timer;
+  Object? scheduled;
+  Object? warmed;
+  String? path;
+  Object keyFor(Track t) =>
+      (t.scope, t.id, t.artwork, t.yandexId, t.title, t.artist, t.album);
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cache = ArtworkScope.maybeOf(context);
+    final c = widget.controller;
+    final width = (42 * MediaQuery.devicePixelRatioOf(context)).ceil().clamp(
+      48,
+      1600,
+    );
+    Track? next;
+    if (cache != null && !c.shuffle && c.queue.length > 1) {
+      final index = c.queue.indexWhere((t) => t.id == widget.track.id);
+      if (index >= 0 && index + 1 < c.queue.length) {
+        next = c.displayTrack(c.queue[index + 1]);
+      }
+    }
+    final target = next;
+    final key = target == null ? null : (cache, width, keyFor(target));
+    if (scheduled != key) {
+      timer?.cancel();
+      scheduled = key;
+      if (cache != null && target != null) {
+        timer = Timer(const Duration(milliseconds: 300), () async {
+          try {
+            final file = await cache.resolveThumbnail(target);
+            if (!mounted || key != scheduled || file == null) return;
+            var failed = false;
+            await precacheImage(
+              ResizeImage(FileImage(File(file)), width: width),
+              context,
+              onError: (_, _) => failed = true,
+            );
+            if (!mounted || key != scheduled || failed) return;
+            warmed = key;
+            path = file;
+          } catch (_) {
+            // Visible artwork has its own retry UI.
+          }
+        });
+      }
+    }
+    return Artwork(
+      track: widget.track,
+      size: 42,
+      preloadedPath: warmed == (cache, width, keyFor(widget.track))
+          ? path
+          : null,
     );
   }
 }

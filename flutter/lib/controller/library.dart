@@ -2,17 +2,29 @@ part of '../controller.dart';
 
 /// Library tracks, metadata, favorites, playlists and statistics.
 mixin _Library on _ControllerCore {
+  _VisibleIndex? _cachedIndex;
+  bool _localOnly = false;
+  _VisibleIndex get _index {
+    final visible = tracks;
+    final cached = _cachedIndex;
+    if (cached != null && identical(cached.tracks, visible)) return cached;
+    return _cachedIndex = _VisibleIndex(visible);
+  }
+
   List<Track> get tracks {
     final scope = session?.scope;
-    if (_visibleTracks == null || scope != _visibleScope) {
+    final localOnly = connection != AccountConnection.checking && offlineOnly;
+    if (_visibleTracks == null ||
+        scope != _visibleScope ||
+        localOnly != _localOnly) {
+      _localOnly = localOnly;
+      _cachedIndex = null;
       _visibleScope = scope;
       _visibleTracks = List.unmodifiable(
         _tracks.where(
           (t) =>
               (t.scope == 'device' || t.scope == scope) &&
-              (connection == AccountConnection.checking ||
-                  !offlineOnly ||
-                  (t.localPath != null && t.kind != 'demo')),
+              (!localOnly || (t.localPath != null && t.kind != 'demo')),
         ),
       );
     }
@@ -63,9 +75,8 @@ mixin _Library on _ControllerCore {
   List<Playlist> get playlists => _playlists
       .where((t) => t.scope == 'device' || t.scope == session?.scope)
       .toList();
-  List<Track> get favorites => tracks.where((t) => t.liked).toList();
-  List<Track> get offline =>
-      tracks.where((t) => t.localPath != null && t.kind != 'demo').toList();
+  List<Track> get favorites => _index.favorites;
+  List<Track> get offline => _index.offline;
   List<Track> get recent => listeningHistory.take(50).toList();
 
   Iterable<Track> get listeningHistory {
@@ -135,27 +146,7 @@ mixin _Library on _ControllerCore {
     return updated;
   }
 
-  List<Album> get libraryAlbums {
-    final groups = <String, Album>{};
-    for (final track in tracks) {
-      if (track.album.trim().isEmpty) continue;
-      final key =
-          '${track.artist.trim().toLowerCase()}|${track.album.trim().toLowerCase()}';
-      final existing = groups[key];
-      if (existing == null ||
-          (existing.artwork == null && track.artwork != null)) {
-        groups[key] = Album(
-          id: 'library:$key',
-          title: track.album,
-          artist: track.artist,
-          artwork: track.artwork,
-          artistId: track.artistId,
-        );
-      }
-    }
-    return groups.values.toList()
-      ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
-  }
+  List<Album> get libraryAlbums => _index.albums;
 
   List<Track> localAlbumTracks(Album album) => tracks
       .where(
@@ -166,7 +157,7 @@ mixin _Library on _ControllerCore {
       .toList();
 
   List<Track> playlistTracks(Playlist playlist) {
-    final byId = {for (final t in tracks) t.id: t};
+    final byId = _index.byId;
     return playlist.trackIds.map((id) => byId[id]).whereType<Track>().toList();
   }
 
@@ -215,14 +206,20 @@ mixin _Library on _ControllerCore {
       !playlist.id.startsWith('server:') &&
       (playlist.scope == 'device' || playlist.scope == session?.scope);
 
+  int _playlistIndex(Playlist playlist) => _playlists.indexWhere(
+    (p) => p.id == playlist.id && p.scope == playlist.scope,
+  );
+
   Future<void> addToPlaylist(Playlist playlist, Track track) async {
     if (!canEditPlaylist(playlist)) {
       throw StateError('Серверные плейлисты доступны только для чтения');
     }
+    final index = _playlistIndex(playlist);
+    if (index < 0) return;
     _upsert(track);
-    final index = _playlists.indexWhere((p) => p.id == playlist.id);
-    _playlists[index] = playlist.copyWith(
-      trackIds: {...playlist.trackIds, track.id}.toList(),
+    final current = _playlists[index];
+    _playlists[index] = current.copyWith(
+      trackIds: {...current.trackIds, track.id}.toList(),
     );
     await save();
     notifyListeners();
@@ -230,9 +227,11 @@ mixin _Library on _ControllerCore {
 
   Future<void> removeFromPlaylist(Playlist playlist, Track track) async {
     if (!canEditPlaylist(playlist)) return;
-    final index = _playlists.indexWhere((p) => p.id == playlist.id);
-    _playlists[index] = playlist.copyWith(
-      trackIds: playlist.trackIds.where((id) => id != track.id).toList(),
+    final index = _playlistIndex(playlist);
+    if (index < 0) return;
+    final current = _playlists[index];
+    _playlists[index] = current.copyWith(
+      trackIds: current.trackIds.where((id) => id != track.id).toList(),
     );
     await save();
     notifyListeners();
@@ -240,17 +239,55 @@ mixin _Library on _ControllerCore {
 
   Future<void> deletePlaylist(Playlist playlist) async {
     if (!canEditPlaylist(playlist)) return;
-    _playlists.removeWhere((p) => p.id == playlist.id);
+    final index = _playlistIndex(playlist);
+    if (index < 0) return;
+    _playlists.removeAt(index);
     await save();
     notifyListeners();
   }
 
   Future<void> clearStatistics() async {
     final visibleIds = tracks.map((t) => t.id).toSet();
+    _listeningRevision++;
     listened.removeWhere((id, _) => visibleIds.contains(id));
     history.removeWhere(visibleIds.contains);
     _quickSkips.removeWhere((id, _) => visibleIds.contains(id));
     await save();
     notifyListeners();
+  }
+}
+
+// Each index belongs to one immutable account/visibility snapshot.
+// Build only the projections the user opens.
+class _VisibleIndex {
+  _VisibleIndex(this.tracks);
+  final List<Track> tracks;
+  late final byId = {for (final t in tracks) t.id: t};
+  late final favorites = List<Track>.unmodifiable(tracks.where((t) => t.liked));
+  late final offline = List<Track>.unmodifiable(
+    tracks.where((t) => t.localPath != null && t.kind != 'demo'),
+  );
+  late final albums = List<Album>.unmodifiable(_groupAlbums());
+
+  List<Album> _groupAlbums() {
+    final groups = <String, Album>{};
+    for (final track in tracks) {
+      if (track.album.trim().isEmpty) continue;
+      final key =
+          '${track.artist.trim().toLowerCase()}|${track.album.trim().toLowerCase()}';
+      final existing = groups[key];
+      if (existing == null ||
+          (existing.artwork == null && track.artwork != null)) {
+        groups[key] = Album(
+          id: 'library:$key',
+          title: track.album,
+          artist: track.artist,
+          artwork: track.artwork,
+          artistId: track.artistId,
+        );
+      }
+    }
+    return groups.values.toList()
+      ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
   }
 }

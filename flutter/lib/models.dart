@@ -234,6 +234,12 @@ class Session {
   final String token;
   final String role;
   final bool recommendationsConsent;
+  final bool subscriptionRequired;
+  final int subscriptionUntil;
+  bool get locked =>
+      subscriptionRequired &&
+      role != 'admin' &&
+      subscriptionUntil <= DateTime.now().millisecondsSinceEpoch ~/ 1000;
   final String refreshToken;
   final int expiresAt;
 
@@ -245,6 +251,8 @@ class Session {
     required this.token,
     this.role = 'user',
     this.recommendationsConsent = false,
+    this.subscriptionRequired = false,
+    this.subscriptionUntil = 0,
     this.refreshToken = '',
     this.expiresAt = 0,
   });
@@ -259,6 +267,8 @@ class Session {
     'token': token,
     'role': role,
     'recommendationsConsent': recommendationsConsent,
+    'subscriptionRequired': subscriptionRequired,
+    'subscriptionUntil': subscriptionUntil,
     'refreshToken': refreshToken,
     'expiresAt': expiresAt,
   };
@@ -270,6 +280,8 @@ class Session {
     userId: json['userId'] as String,
     token: json['token'] as String,
     role: json['role'] as String? ?? 'user',
+    subscriptionRequired: json['subscriptionRequired'] == true,
+    subscriptionUntil: json['subscriptionUntil'] as int? ?? 0,
     recommendationsConsent: json['recommendationsConsent'] as bool? ?? false,
     refreshToken: json['refreshToken'] as String? ?? '',
     expiresAt: (json['expiresAt'] as num?)?.toInt() ?? 0,
