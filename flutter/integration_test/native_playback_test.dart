@@ -13,7 +13,9 @@ import 'package:oleniy_music/services/encrypted_audio.dart';
 import 'package:oleniy_music/services/playback.dart';
 import 'package:media_kit/media_kit.dart' show MediaKit;
 
-void main() {
+void main() => registerPlaybackTests(smokeOnly: false);
+
+void registerPlaybackTests({required bool smokeOnly}) {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   Playback? mobileHandler;
   Future<Playback> createPlayback() async {
@@ -93,8 +95,10 @@ void main() {
         await directory.delete(recursive: true);
       }
     },
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 
+  if (smokeOnly) return;
   testWidgets(
     'native encrypted playlist preloads and transitions without reopen',
     (tester) async {

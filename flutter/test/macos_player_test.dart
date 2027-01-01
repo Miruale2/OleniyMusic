@@ -78,6 +78,14 @@ class _Playback implements Playback {
 
 class _Controller extends ChangeNotifier implements MusicController {
   @override
+  String get design => 'google';
+  @override
+  bool get animationsEnabled => true;
+  @override
+  int get listeningRevision => 0;
+  @override
+  bool get reactiveHalo => false;
+  @override
   final _Playback playback = _Playback();
   @override
   Track? current = _track;
@@ -123,7 +131,7 @@ class _Controller extends ChangeNotifier implements MusicController {
   @override
   void report(Object error) {}
   @override
-  Future<void> next() async {}
+  Future<void> next({bool fromSwipe = false}) async {}
   @override
   Future<void> previous() async {}
   @override

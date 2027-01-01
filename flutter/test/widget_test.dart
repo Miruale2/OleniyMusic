@@ -22,7 +22,7 @@ void main() {
     expect(find.byIcon(Icons.music_note), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-  for (final design in ['google', 'cyberpunk', 'forest', 'mono']) {
+  for (final design in AppDesign.values.map((d) => d.name)) {
     testWidgets('$design theme supports narrow and desktop screens', (
       tester,
     ) async {

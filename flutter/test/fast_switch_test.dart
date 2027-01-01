@@ -15,8 +15,14 @@ import 'prepared_playback_test.dart' as native;
 class SlowStore extends LibraryStore {
   SlowStore(super.directory);
   final writeGate = Completer<void>();
+  final firstSnapshot = Completer<Map<String, dynamic>>();
+  int writes = 0;
   @override
-  Future<void> write(Map<String, dynamic> value) => writeGate.future;
+  Future<void> write(Map<String, dynamic> value) {
+    writes++;
+    if (!firstSnapshot.isCompleted) firstSnapshot.complete(value);
+    return writeGate.future;
+  }
 }
 
 class Engine implements Player {
@@ -131,6 +137,93 @@ void main() {
     },
   );
   test(
+    'large queue preserves additions during a pending swipe and previous',
+    () async {
+      final root = await Directory.systemTemp.createTemp('live-queue-');
+      final audio = Audio();
+      final catalog = SlowCatalog();
+      final c = MusicController(
+        LibraryStore(root),
+        audio,
+        catalog: catalog,
+        requireAccount: false,
+      );
+      try {
+        c.queue.addAll(
+          List.generate(
+            5000,
+            (i) => Track(
+              id: '$i',
+              title: 'Track $i',
+              artist: 'A',
+              kind: 'remote',
+              source: i == 1 ? 'https://audio.test/1' : 'fixture:$i',
+            ),
+          ),
+        );
+        c.current = c.queue.first;
+        final pending = c.next(fromSwipe: true);
+        expect(c.current!.id, '1');
+        c.queue.add(
+          const Track(
+            id: 'new',
+            title: 'New',
+            artist: 'A',
+            source: 'fixture:new',
+          ),
+        );
+        catalog.resolver.complete(Uri.parse('https://audio.test/1'));
+        await pending;
+        await c.previous();
+        expect(c.current!.id, '0');
+        expect(c.queue.length, 5001);
+        expect(c.queue.last.id, 'new');
+        expect(audio.opened, ['1', '0']);
+      } finally {
+        await c.close(persist: false);
+        await root.delete(recursive: true);
+      }
+    },
+  );
+
+  test('two swipes skip a pending track and ignore its late result', () async {
+    final root = await Directory.systemTemp.createTemp('swipe-delay-');
+    final audio = Audio();
+    final catalog = SequencedCatalog();
+    final c = MusicController(
+      LibraryStore(root),
+      audio,
+      catalog: catalog,
+      requireAccount: false,
+    );
+    try {
+      for (final id in ['a', 'b', 'c']) {
+        c.queue.add(
+          Track(
+            id: id,
+            title: id,
+            artist: 'Artist',
+            source: 'https://audio.test/$id.mp3',
+            kind: 'remote',
+          ),
+        );
+      }
+      c.current = c.queue.first;
+      final pending = c.next(fromSwipe: true);
+      expect(c.current!.id, 'b');
+      await c.next(fromSwipe: true).timeout(const Duration(seconds: 1));
+      expect(c.current!.id, 'c');
+      catalog.resolver.complete(Uri.parse('https://audio.test/b.mp3'));
+      await pending;
+      expect(audio.opened, ['c']);
+      expect(c.current!.id, 'c');
+    } finally {
+      await c.close(persist: false);
+      await root.delete(recursive: true);
+    }
+  });
+
+  test(
     'next tap updates selection immediately and duplicate taps share resolver',
     () async {
       final root = await Directory.systemTemp.createTemp('fast-switch-');
@@ -195,6 +288,14 @@ void main() {
       );
       await controller.next().timeout(const Duration(seconds: 1));
       expect(audio.opened, [a.id, b.id]);
+      expect(store.writes, 0);
+      final snapshot = await store.firstSnapshot.future.timeout(
+        const Duration(seconds: 2),
+      );
+      expect(snapshot['history'], [a.id, b.id]);
+      expect(store.writes, 1);
+      await controller.play(a, [a, b]).timeout(const Duration(seconds: 1));
+      expect(audio.opened, [a.id, b.id, a.id]);
       expect(store.writeGate.isCompleted, isFalse);
       store.writeGate.complete();
       await controller.close(persist: false);

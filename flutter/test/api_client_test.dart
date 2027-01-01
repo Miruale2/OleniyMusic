@@ -540,6 +540,25 @@ void main() {
     });
 
     test(
+      'large sync responses preserve Unicode and malformed JSON errors',
+      () async {
+        final title = 'Песня' * 15000;
+        final client = MockClient(
+          (request) async => request.url.path == '/invalid'
+              ? http.Response('x' * 70000, 502)
+              : _json({'title': title}),
+        );
+        addTearDown(client.close);
+        final api = ApiClient(client: client, session: _session);
+        expect((await api.request('/library'))['title'], title);
+        await expectLater(
+          api.request('/invalid'),
+          throwsA(_apiError(status: 502, message: 'HTTP 502')),
+        );
+      },
+    );
+
+    test(
       'reports non-JSON failures with status and rejects malformed success',
       () async {
         final client = MockClient(

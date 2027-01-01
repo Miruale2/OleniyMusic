@@ -17,6 +17,12 @@ import 'package:oleniy_music/services/library_store.dart';
 import 'package:oleniy_music/services/playback.dart';
 import 'package:oleniy_music/widgets/account_boundary.dart';
 
+class _MemoryStore extends LibraryStore {
+  _MemoryStore(super.directory);
+  @override
+  Future<void> write(Map<String, dynamic> value) async {}
+}
+
 class Streams implements PlayerStream {
   @override
   Stream<String> get error => const Stream.empty();
@@ -142,6 +148,113 @@ void main() {
     await c.checkConnection();
     return c;
   }
+
+  test(
+    'library indexes follow account visibility and retain playlist order',
+    () async {
+      final c = await load();
+      final list = Playlist(
+        id: 'test',
+        title: 'Test',
+        trackIds: ['remote', 'foreign', 'local'],
+      );
+      expect(c.offline, same(c.offline));
+      expect(c.libraryAlbums, same(c.libraryAlbums));
+      expect(c.favorites, same(c.favorites));
+      expect(c.playlistTracks(list).map((t) => t.id), ['local']);
+      c.connection = AccountConnection.online;
+      expect(c.playlistTracks(list).map((t) => t.id), ['remote', 'local']);
+      c.connection = AccountConnection.offline;
+      expect(c.playlistTracks(list).map((t) => t.id), ['local']);
+    },
+  );
+
+  test('create, edit twice, synchronize and reload a local playlist', () async {
+    final api = ApiClient(
+      client: MockClient(
+        (request) async => http.Response(
+          jsonEncode(
+            request.url.path.endsWith('/me')
+                ? {'id': 'one', 'display_name': 'User', 'email': account.email}
+                : {'items': [], 'total': 0},
+          ),
+          200,
+          headers: {'content-type': 'application/json'},
+        ),
+      ),
+    )..session = account;
+    final store = LibraryStore(root);
+    final c = MusicController(store, FakePlayback(), api: api);
+    controllers.add(c);
+    await c.createPlaylist('Mix');
+    final p = c.playlists.single;
+    for (final id in ['a', 'b']) {
+      await c.addToPlaylist(
+        p,
+        Track(id: id, title: id, artist: 'Artist', source: ''),
+      );
+    }
+    await c.sync();
+    expect(c.online, isTrue);
+    expect(c.playlists.single.trackIds, ['a', 'b']);
+    final saved = await store.read();
+    expect(Playlist.fromJson((saved!['playlists'] as List).single).trackIds, [
+      'a',
+      'b',
+    ]);
+  });
+
+  testWidgets('locked user checks a grant then loses access on revocation', (
+    tester,
+  ) async {
+    var until = 0;
+    final api =
+        ApiClient(
+            client: MockClient(
+              (request) async => http.Response(
+                jsonEncode(
+                  request.url.path.endsWith('/me')
+                      ? {
+                          'id': 'one',
+                          'display_name': 'User',
+                          'email': account.email,
+                          'subscription_required': true,
+                          'settings': {'subscription_until': until},
+                        }
+                      : {'items': [], 'total': 0},
+                ),
+                200,
+                headers: {'content-type': 'application/json'},
+              ),
+            ),
+          )
+          ..session = Session.fromJson({
+            ...account.toJson(),
+            'subscriptionRequired': true,
+          });
+    final c = MusicController(_MemoryStore(root), FakePlayback(), api: api);
+    controllers.add(c);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AccountBoundary(
+          controller: c,
+          child: const Scaffold(body: Text('Каталог')),
+        ),
+      ),
+    );
+    expect(find.text('Каталог'), findsNothing);
+    until = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
+    await tester.tap(find.text('Проверить подписку'));
+    await tester.pumpAndSettle();
+    expect(find.text('Каталог'), findsOneWidget);
+    until = 0;
+    await c.checkConnection();
+    await tester.pumpAndSettle();
+    expect(find.text('Нужна подписка'), findsOneWidget);
+    expect(find.text('Каталог'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await c.close(persist: false);
+  });
 
   test('slow startup sync leaves foreground controls available', () async {
     await const FlutterSecureStorage().write(

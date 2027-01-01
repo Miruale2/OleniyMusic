@@ -1,6 +1,8 @@
 package dev.oleniy.oleniy_music
 
 import com.ryanheise.audioservice.AudioServiceActivity
+import android.Manifest
+import io.flutter.plugin.common.EventChannel
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -14,8 +16,44 @@ import java.io.File
 import java.security.MessageDigest
 
 class MainActivity : AudioServiceActivity() {
+    private var permissionResult: MethodChannel.Result? = null
+    private val halo = HaloMeter()
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (code == 7051) {
+            permissionResult?.success(results.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+            permissionResult = null
+        }
+    }
+
+    override fun onPause() {
+        halo.onCancel(null)
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        permissionResult?.success(false)
+        permissionResult = null
+        halo.onCancel(null)
+        super.onDestroy()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        EventChannel(messenger, "wavesound/levels").setStreamHandler(halo)
+        MethodChannel(messenger, "wavesound/halo").setMethodCallHandler { call, result ->
+            when {
+                call.method != "enable" -> result.notImplemented()
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> result.success(true)
+                permissionResult != null -> result.success(false)
+                else -> {
+                    permissionResult = result
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7051)
+                }
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.oleniy.music/updates")
             .setMethodCallHandler { call, result ->
                 if (call.method == "unmetered") {

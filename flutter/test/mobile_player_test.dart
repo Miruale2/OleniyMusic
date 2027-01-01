@@ -127,7 +127,7 @@ class _Controller extends ChangeNotifier implements MusicController {
   @override
   void report(Object error) => errors.add(error);
   @override
-  Future<void> next() async => nextCalls++;
+  Future<void> next({bool fromSwipe = false}) async => nextCalls++;
   @override
   Future<void> previous() async => previousCalls++;
   @override
@@ -237,6 +237,114 @@ void main() {
     controller.notifyListeners();
     await tester.pumpAndSettle();
     expect(find.text('Открыть в YouTube Music'), findsNothing);
+  });
+
+  testWidgets('diagonal drag does not skip in full or mini player', (
+    tester,
+  ) async {
+    await _pumpPlayer(tester, controller);
+    for (final mini in [false, true]) {
+      if (mini)
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: PlayerBar(controller: controller)),
+          ),
+        );
+      final art = find.byType(Artwork);
+      await tester.drag(art, const Offset(-140, 110));
+      await tester.pumpAndSettle();
+      expect(controller.nextCalls, 0);
+      final start = tester.getCenter(art);
+      final title = find.text(controller.current!.title).first;
+      final titleStart = tester.getCenter(title);
+      final drag = await tester.startGesture(start);
+      await drag.moveBy(const Offset(-80, 2));
+      await tester.pump();
+      expect(tester.getCenter(art).dx, lessThan(start.dx));
+      if (!mini) expect(tester.getCenter(title), titleStart);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(art).dx, closeTo(start.dx, 1));
+      expect(controller.nextCalls, 1);
+      controller.nextCalls = 0;
+    }
+  });
+
+  testWidgets(
+    'timeline cancels a diagonal drag and commits a horizontal seek',
+    (tester) async {
+      await _pumpPlayer(tester, controller);
+      final slider = find.byType(Slider);
+      await _reveal(tester, slider);
+      await tester.drag(slider, const Offset(85, 65));
+      await tester.pumpAndSettle();
+      expect(controller.playback.sought, isNull);
+      await tester.drag(slider, const Offset(70, 0));
+      await tester.pumpAndSettle();
+      expect(controller.playback.sought, isNotNull);
+      expect(controller.nextCalls, 0);
+    },
+  );
+
+  testWidgets('Android mini swipes stay responsive with motion disabled', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(412, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final motion = <bool>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.android),
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(412, 900),
+            disableAnimations: true,
+          ),
+          child: Scaffold(
+            body: PlayerBar(controller: controller, onSwipe: motion.add),
+          ),
+        ),
+      ),
+    );
+    final art = find.byType(Artwork);
+    final origin = tester.getCenter(art);
+    for (var i = 0; i < 20; i++) {
+      final gesture = await tester.startGesture(origin);
+      await gesture.moveBy(Offset(i.isEven ? -100 : 100, 0));
+      await tester.pump();
+      expect(tester.getCenter(art), origin);
+      await gesture.up();
+      await tester.pump();
+      expect(motion.last, false);
+    }
+    expect(controller.nextCalls, 10);
+    expect(controller.previousCalls, 10);
+  });
+
+  testWidgets('mini swipe isolates the page until the last return frame', (
+    tester,
+  ) async {
+    final moving = <bool>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PlayerBar(controller: controller, onSwipe: moving.add),
+        ),
+      ),
+    );
+    final origin = tester.getCenter(find.byType(Artwork));
+    await tester.dragFrom(origin, const Offset(-105, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 45));
+    expect(moving, [true]);
+    await tester.dragFrom(origin, const Offset(95, 0));
+    await tester.pumpAndSettle();
+    expect(moving, [true, false]);
+    expect(controller.nextCalls, 1);
+    expect(controller.previousCalls, 1);
+    expect(tester.getCenter(find.byType(Artwork)), origin);
   });
 
   testWidgets('horizontal swipes change tracks in full and mini players', (

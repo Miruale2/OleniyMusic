@@ -49,6 +49,31 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  test(
+    'large model snapshots retain playlist order and animation setting',
+    () async {
+      final tracks = List.generate(
+        2000,
+        (i) => Track(
+          id: '$i',
+          title: 'Трек $i',
+          artist: 'A',
+          source: 'fixture:$i',
+        ),
+      );
+      final playlist = Playlist(id: 'p', title: 'P', trackIds: ['17', '3']);
+      await store.write({
+        'tracks': tracks,
+        'playlists': [playlist],
+        'animationsEnabled': false,
+      });
+      final saved = (await store.read())!;
+      expect(saved['tracks'].last, tracks.last.toJson());
+      expect(saved['playlists'], [playlist.toJson()]);
+      expect(saved['animationsEnabled'], false);
+    },
+  );
+
   Future<File> source(String name, String contents) =>
       File(p.join(root.path, name)).writeAsString(contents);
 

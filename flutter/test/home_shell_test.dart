@@ -34,6 +34,8 @@ class _DemoController extends MusicController {
   List<Track> get recent => tracks;
   @override
   Iterable<Track> get listeningHistory => [tracks[7], tracks[2]];
+  @override
+  Future<void> save() async {}
   final queries = <String>[];
   @override
   Future<void> searchCatalog(String query, {bool more = false}) async {
@@ -42,6 +44,43 @@ class _DemoController extends MusicController {
 }
 
 void main() {
+  testWidgets('create playlist, cancel deletion then explicitly confirm', (
+    tester,
+  ) async {
+    final c = _DemoController();
+    await tester.pumpWidget(MaterialApp(home: MusicShell(controller: c)));
+    await tester.tap(find.text('Библиотека').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Плейлист'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      'Мой микс',
+    );
+    await tester.tap(find.text('Сохранить'));
+    await tester.pumpAndSettle();
+    for (final choice in ['Отмена', 'Удалить']) {
+      final chip = find.widgetWithText(InputChip, 'Мой микс');
+      expect(chip, findsOneWidget);
+      await tester.tapAt(
+        tester
+            .getCenter(chip)
+            .translate(tester.getSize(chip).width / 2 - 16, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(c.playlists, hasLength(1));
+      await tester.tap(find.text(choice));
+      await tester.pumpAndSettle();
+    }
+    expect(c.playlists, isEmpty);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await c.close(persist: false);
+  });
+
   testWidgets('wave animation stops after leaving home', (tester) async {
     final controller = _DemoController();
     await tester.pumpWidget(
@@ -106,6 +145,14 @@ void main() {
             .hasFocus,
         isTrue,
       );
+      if (size.width < 900) {
+        tester.view.viewInsets = const FakeViewPadding(bottom: 230);
+        addTearDown(tester.view.resetViewInsets);
+        await tester.pump();
+        expect(find.byType(NavigationBar), findsOneWidget);
+        tester.view.resetViewInsets();
+        await tester.pump();
+      }
       await tester.enterText(find.byType(TextField), 'Песня 2');
       await tester.pump();
       expect(find.text('В библиотеке'), findsOneWidget);

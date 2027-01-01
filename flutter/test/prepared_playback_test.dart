@@ -15,8 +15,9 @@ class Streams implements mk.PlayerStream {
   Stream<bool> get completed => completions.stream;
   @override
   Stream<bool> get playing => const Stream.empty();
+  final positions = StreamController<Duration>.broadcast(sync: true);
   @override
-  Stream<Duration> get position => const Stream.empty();
+  Stream<Duration> get position => positions.stream;
   @override
   Stream<bool> get buffering => const Stream.empty();
   @override
@@ -69,6 +70,11 @@ class Engine implements mk.Player {
   }
 
   @override
+  Future<void> seek(Duration position) async {
+    state = state.copyWith(position: position);
+  }
+
+  @override
   Future<void> jump(int index) async {
     jumps++;
     state = state.copyWith(
@@ -94,6 +100,7 @@ class Engine implements mk.Player {
 
   @override
   Future<void> dispose() async {
+    await stream.positions.close();
     await stream.playlists.close();
     await stream.completions.close();
   }
@@ -121,6 +128,32 @@ void main() {
     title: 'C',
     artist: 'Artist',
     source: 'https://audio.test/c.mp3',
+  );
+
+  test(
+    'system session ignores steady ticks but tracks jumps and short seeks',
+    () async {
+      final engine = Engine();
+      final handler = Playback(engine: engine);
+      addTearDown(handler.close);
+      await handler.open(a, a.source);
+      final initial = handler.playbackState.value;
+      for (var i = 1; i < 50; i++) {
+        final time = Duration(milliseconds: i * 5);
+        engine.state = engine.state.copyWith(position: time);
+        engine.stream.positions.add(time);
+      }
+      expect(handler.playbackState.value, same(initial));
+      const jump = Duration(seconds: 12);
+      engine.state = engine.state.copyWith(position: jump);
+      engine.stream.positions.add(jump);
+      expect(handler.playbackState.value.updatePosition, jump);
+      const seek = Duration(milliseconds: 12100);
+      await handler.seek(seek);
+      expect(handler.playbackState.value.updatePosition, seek);
+      await handler.pause();
+      expect(handler.playbackState.value.playing, isFalse);
+    },
   );
 
   test(
