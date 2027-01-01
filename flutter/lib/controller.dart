@@ -25,6 +25,7 @@ import 'services/torrents.dart';
 import 'services/library_store.dart';
 import 'services/session_vault.dart';
 import 'services/social.dart';
+import 'services/private_history.dart';
 import 'services/playback.dart';
 import 'services/provider_resolver.dart';
 import 'services/public_catalog.dart';
@@ -149,6 +150,7 @@ abstract class _ControllerCore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _historyTimer?.cancel();
     _playbackSaveTimer?.cancel();
     super.dispose();
   }
@@ -158,6 +160,70 @@ abstract class _ControllerCore extends ChangeNotifier {
   int _listeningRevision = 0;
   int get listeningRevision => _listeningRevision;
   final List<String> history = [];
+  final _privateHistory = PrivateHistory();
+  Timer? _historyTimer;
+  int _historyGeneration = 0;
+  bool _syncingHistory = false;
+  void _scheduleHistory() {
+    _historyGeneration++;
+    _historyTimer?.cancel();
+    if (session == null || !online || _closed) return;
+    _historyTimer = Timer(
+      const Duration(seconds: 2),
+      () => unawaited(syncHistory()),
+    );
+  }
+
+  Future<void> syncHistory() async {
+    final scope = session?.scope;
+    if (_closed || scope == null || !online || session!.locked) return;
+    if (_syncingHistory) {
+      _historyTimer?.cancel();
+      _historyTimer = Timer(
+        const Duration(seconds: 3),
+        () => unawaited(syncHistory()),
+      );
+      return;
+    }
+    final revision = _sessionRevision;
+    final generation = _historyGeneration;
+    _syncingHistory = true;
+    try {
+      final entries = history
+          .map((id) => _tracksById[id])
+          .whereType<Track>()
+          .where((t) => t.scope == scope)
+          .toList();
+      final response = await api.request(
+        '/api/catalog/history/sync',
+        method: 'POST',
+        body: _privateHistory.request(scope, entries),
+      );
+      if (_closed ||
+          revision != _sessionRevision ||
+          scope != session?.scope ||
+          generation != _historyGeneration ||
+          response['unchanged'] == true) {
+        return;
+      }
+      if (response['items'] is! List || response['revision'] is! int) return;
+      final restored = _privateHistory.accept(scope, entries, response);
+      history.removeWhere((id) => _tracksById[id]?.scope == scope);
+      for (final track in restored) {
+        final old = _tracksById[track.id];
+        if (old != null && old.scope != scope) continue;
+        if (old == null) _upsert(track);
+        history.add(track.id);
+      }
+      await save();
+      notifyListeners();
+    } on Exception {
+      // Offline or an older server. Keep local plays pending until the next sync.
+    } finally {
+      _syncingHistory = false;
+    }
+  }
+
   int recentCacheLimit = 50;
   final List<Track> queue = [];
   List<Track> catalogTracks = [];
@@ -313,6 +379,7 @@ class MusicController extends _ControllerCore
           (t) => Playlist.fromJson(Map<String, dynamic>.from(t)),
         ),
       );
+      _privateHistory.restore(saved['privateHistory']);
       sharing.restore(saved['sharing']);
       reactiveHalo = saved['reactiveHalo'] == true;
       animationsEnabled = saved['animationsEnabled'] != false;
@@ -454,6 +521,8 @@ class MusicController extends _ControllerCore
       'animationsEnabled': animationsEnabled,
       'profileName': profileName,
       'history': List<String>.from(history),
+      if (_privateHistory.state.isNotEmpty)
+        'privateHistory': _privateHistory.snapshot(),
       'recentCacheLimit': recentCacheLimit,
       'quickSkips': Map<String, int>.of(_quickSkips),
       'listened': Map<String, int>.from(listened),
@@ -549,6 +618,7 @@ class MusicController extends _ControllerCore
     _waveRetry?.cancel();
     _metadataSaveTimer?.cancel();
     _playbackSaveTimer?.cancel();
+    _historyTimer?.cancel();
     sharing.dispose();
     torrents.dispose();
     _timer?.cancel();

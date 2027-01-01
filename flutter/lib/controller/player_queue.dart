@@ -80,6 +80,9 @@ mixin _PlayerQueue on _ControllerCore, _Library {
         throw StateError('«${latest.title}» нет в вашей библиотеке');
       }
     }
+    if (latest.kind == 'history') {
+      throw StateError('Этот файл доступен только на исходном устройстве');
+    }
     if (latest.status != 'ready' && latest.localPath == null) {
       throw StateError('Трек ещё обрабатывается на сервере');
     }
@@ -244,7 +247,16 @@ mixin _PlayerQueue on _ControllerCore, _Library {
       history
         ..remove(latest.id)
         ..add(latest.id);
-      if (history.length > 200) history.removeAt(0);
+      if (latest.scope == session?.scope) {
+        _privateHistory.played(latest);
+        _scheduleHistory();
+      }
+      if (history.length > 200) {
+        final ids = history.where(
+          (id) => id == latest.id || _tracksById[id]?.scope == latest.scope,
+        );
+        if (ids.length > 200) history.remove(ids.first);
+      }
       if (!_tracksById.containsKey(latest.id)) _upsert(latest);
       _savePlaybackSoon();
       unawaited(trimRecentCache());

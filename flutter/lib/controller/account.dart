@@ -26,7 +26,7 @@ mixin _Account on _ControllerCore, _Library {
     if (connection == AccountConnection.offline) {
       await _syncInBackground();
     } else {
-      await checkConnection();
+      if (await checkConnection()) unawaited(syncHistory());
     }
   }
 
@@ -223,6 +223,7 @@ mixin _Account on _ControllerCore, _Library {
     if (!await checkConnection()) return;
     if (revision != _sessionRevision) return;
     if (session?.locked ?? true) return;
+    unawaited(syncHistory());
     final remote = await api.tracks();
     final lists = await api.playlists();
     if (revision != _sessionRevision) return;

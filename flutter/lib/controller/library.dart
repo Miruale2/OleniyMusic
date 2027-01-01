@@ -250,7 +250,15 @@ mixin _Library on _ControllerCore {
     final visibleIds = tracks.map((t) => t.id).toSet();
     _listeningRevision++;
     listened.removeWhere((id, _) => visibleIds.contains(id));
-    history.removeWhere(visibleIds.contains);
+    history.removeWhere(
+      (id) =>
+          visibleIds.contains(id) ||
+          (session != null && _tracksById[id]?.scope == session?.scope),
+    );
+    if (session != null) {
+      _privateHistory.clear(session!.scope);
+      _scheduleHistory();
+    }
     _quickSkips.removeWhere((id, _) => visibleIds.contains(id));
     await save();
     notifyListeners();
