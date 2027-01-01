@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -44,6 +44,7 @@ jobs:
           flutter build macos --release --no-pub --build-number=2036
           app=build/macos/Build/Products/Release/WaveSound.app
           test -x "$app/Contents/MacOS/WaveSound"
+          lipo -archs "$app/Contents/MacOS/WaveSound" >> "$GITHUB_STEP_SUMMARY"
           ditto -c -k --keepParent "$app" WaveSound-1.5-2036-macos.zip
           shasum -a 256 WaveSound*.zip >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
